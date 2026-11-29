@@ -8,6 +8,7 @@ from model.address import AddressModel
 from model.passport import PassportModel
 from ral.cache import lock
 from service import BaseService
+from service.common.activity_place import build_activity_place
 from service.common.guan_helper import GuanHelper
 from service.common.notice_due import NoticeJob
 from service.common.page_copy import guan_info_copy
@@ -80,12 +81,6 @@ class GuanInfoService(BaseService):
         if self.sexIndex == MODEL_SEX_FEMALE_INDEX:
             return self.activityRecord.boy_passport_id
         return self.activityRecord.girl_passport_id or self.activityRecord.boy_passport_id
-
-    @property
-    def address(self):
-        if not self.addressRecord:
-            return ""
-        return self.addressRecord.name or ""
 
     @property
     def time(self):
@@ -196,11 +191,11 @@ class GuanInfoService(BaseService):
             "progressDesc": PROGRESS_DESC.get(progress, ""),
             "viewer": viewer,
             "copy": copy,
-            "activity": {
-                "img": GuanHelper.getActivityImg(self.addressRecord, False),
-                "time": self.time,
-                "address": self.address,
-            },
+            "activity": build_activity_place(
+                self.addressRecord,
+                self.time,
+                GuanHelper.getActivityImg(self.addressRecord, False),
+            ),
             "opposite": {
                 "rows": rows,
             },
