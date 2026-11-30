@@ -29,7 +29,7 @@ def test_catalog_keeps_personal_dims_only():
     assert tuple(dim.key for dim in ACTIVE_DIMS) == _LIVE_DIMS
     assert FILL_REQUIRED_INFO_KEYS == ("sex", "birth_year", "height", "weight")
     labels = {dim.key: dim.label for dim in ACTIVE_DIMS}
-    assert labels["birth_year"] == "出生年月"
+    assert labels["birth_year"] == "出生年份"
     assert labels["education"] == "最高学历"
     assert labels["hobby"] == "兴趣爱好"
 

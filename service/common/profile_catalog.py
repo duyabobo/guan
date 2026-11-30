@@ -76,7 +76,7 @@ ACTIVE_DIMS = [
         info_field="sex", requirement_field="sex",
     ),
     ProfileDim(
-        "birth_year", "出生年月",
+        "birth_year", "出生年份",
         info_kind=KIND_NUMBER, requirement_kind=KIND_RANGE,
         info_field="birth_year",
         requirement_min_field="min_birth_year", requirement_max_field="max_birth_year",
