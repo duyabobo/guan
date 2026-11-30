@@ -65,6 +65,7 @@ def guan_info_copy():
         "infoTitle": "ta的信息",
         "requirementTitle": "ta的期望",
         "emptyText": "还没有可展示的对象资料",
+        "placeFallbackName": "见面地点",
         "shareLabel": "安全见面，分享亲友",
         "shareCardTitle": "安全见面",
         "shareTitle": "关关雎鸠",

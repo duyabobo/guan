@@ -41,6 +41,7 @@ def test_review_on_does_not_change_copy_or_labels(monkeypatch):
     assert list_page_copy()["entryTitle"] == "关关雎鸠"
     assert list_page_copy()["showHeart"] is True
     assert guan_info_copy()["pageTitle"] == "见面详情"
+    assert guan_info_copy()["placeFallbackName"] == "见面地点"
     detail = match_config_copy()
     assert detail["infoTitle"] == "我的信息"
     assert detail["requirementTitle"] == "我的期望"
