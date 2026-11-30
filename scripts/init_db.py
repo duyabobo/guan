@@ -397,7 +397,12 @@ MOCK_PROFILE_BY_PHONE = {
         },
     },
     PHONE_GIRL_BEIJING: {
-        "info": {"sex": SEX_FEMALE, "birth_year": 1998, "height": 163, "weight": 52, "home_region": HOME_BEIJING},
+        "info": {
+            "sex": SEX_FEMALE, "birth_year": 1998, "height": 163, "weight": 52,
+            "home_region": HOME_BEIJING, "school": "北京大学", "major": "心理学",
+            "job": "产品经理", "hobby": "徒步、读书",
+        },
+        # 期望侧只保留匹配探针已用的维度；展示用的学校/职业等只写 info，避免把可加入场次滤掉。
         "requirement": {
             "sex": SEX_MALE, "birth_year": (1990, 2000), "height": (170, 190),
             "weight": (60, 90), "home_region": HOME_BEIJING,
@@ -802,17 +807,51 @@ def _pack_profile_dim(scope, dim_key, value):
     return (scope, dim_key, 0, 0, value)
 
 
+def _dims_not_in(dims, existing):
+    existing = existing or set()
+    return [dim for dim in dims if (dim[0], dim[1]) not in existing]
+
+
+def _existing_profile_keys_for(conn, passport_ids):
+    """一次取出多个账号已有的 (scope, dim_key)。"""
+    ids = [passport_id for passport_id in passport_ids if passport_id]
+    if not ids:
+        return {}
+    placeholders = ", ".join(["%s"] * len(ids))
+    with conn.cursor() as cur:
+        cur.execute(
+            "SELECT `passport_id`, `scope`, `dim_key` FROM `profile_attr` "
+            "WHERE `status`=1 AND `passport_id` IN (" + placeholders + ")",
+            tuple(ids),
+        )
+        by_passport = {}
+        for passport_id, scope, dim_key in cur.fetchall():
+            by_passport.setdefault(passport_id, set()).add((scope, dim_key))
+    return by_passport
+
+
+def _existing_profile_keys(conn, passport_id):
+    return _existing_profile_keys_for(conn, [passport_id]).get(passport_id, set())
+
+
 def _insert_missing_profiles(conn, specs):
-    """按演示 unionid 写入资料密文。明文列保持空。"""
+    """按演示 unionid 写入资料密文。已有维度不覆盖，明文列保持空。"""
+    specs = list(specs or [])
     union_by_passport = _mock_union_by_passport(conn)
+    existing_by_passport = _existing_profile_keys_for(
+        conn, [passport_id for passport_id, _ in specs],
+    )
     written = 0
     with conn.cursor() as cur:
-        for passport_id, dims in specs or []:
+        for passport_id, dims in specs:
             material = union_by_passport.get(passport_id)
             if not material:
                 logger.error("没有演示身份密钥，跳过资料 passport=%s", passport_id)
                 continue
-            written += _write_profile_cipher(cur, passport_id, material, dims)
+            missing = _dims_not_in(dims, existing_by_passport.get(passport_id))
+            if not missing:
+                continue
+            written += _write_profile_cipher(cur, passport_id, material, missing)
     conn.commit()
     logger.info("  [写入] profile_attr 密文 %d 行", written)
 
@@ -903,22 +942,12 @@ def _login_user_profile():
     }
 
 
-def _existing_profile_keys(conn, passport_id):
-    with conn.cursor() as cur:
-        cur.execute(
-            "SELECT `scope`, `dim_key` FROM `profile_attr` WHERE `passport_id`=%s AND `status`=1",
-            (passport_id,),
-        )
-        return {(row[0], row[1]) for row in cur.fetchall()}
-
-
 def _fill_login_user_profile(conn, passport_id, material):
     """只补还没有的维度。用这次登录留在 Redis 里的 unionid 加密。"""
-    existing = _existing_profile_keys(conn, passport_id)
-    dims = [
-        dim for dim in _expand_profile(_login_user_profile())
-        if (dim[0], dim[1]) not in existing
-    ]
+    dims = _dims_not_in(
+        _expand_profile(_login_user_profile()),
+        _existing_profile_keys(conn, passport_id),
+    )
     if not dims:
         logger.info("  [跳过] 登录用户资料已齐 passport=%s", passport_id)
         return
@@ -1022,11 +1051,14 @@ def ensure_login_user_demo(conn) -> list[int]:
 
 
 def seed_current_user(conn):
-    """不清空已有演示数据。只给当前真实账号补密文资料、座位，并刷新附近空场时间。"""
+    """不清空已有演示数据。补对方演示账号与资料，再给当前真实账号挂可看详情的场次。"""
     if not _current_login_passport_id(conn):
         raise RuntimeError('还没有真实登录用户，微信登录后再补')
     region_ids = ensure_regions(conn)
     address_ids = ensure_addresses(conn, region_ids)
+    ensure_mock_passports(conn)
+    seed_runtime_unions(conn)
+    seed_profile_attrs(conn)
     ensure_empty_slot_activities(conn, address_ids)
     activity_ids = ensure_login_user_demo(conn)
     if not activity_ids:

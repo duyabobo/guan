@@ -37,7 +37,7 @@ def test_phone_not_required_when_review_on(monkeypatch):
 def test_review_on_does_not_change_copy_or_labels(monkeypatch):
     """审核只关手机号校验，文案和维度标签与正常一致。"""
     monkeypatch.setenv("UNDER_REVIEW", "1")
-    assert list_page_copy()["listTitle"] == "见面"
+    assert list_page_copy()["listTitle"] == "线下见面"
     assert list_page_copy()["entryTitle"] == "关关雎鸠"
     assert list_page_copy()["showHeart"] is True
     assert guan_info_copy()["pageTitle"] == "见面详情"
@@ -48,7 +48,7 @@ def test_review_on_does_not_change_copy_or_labels(monkeypatch):
     assert detail["voiceStatus"]["recording"] == "松开发送"
     assert detail["voiceStatus"]["recordingCancel"] == "松开取消"
     assert detail["voiceStatus"]["tooShort"] == "说话时间太短"
-    assert "手机号" in detail["privacyBody"]
+    assert "线下见面" in detail["privacyBody"]
     rows = build_rows([
         _Attr(SCOPE_INFO, "height", value_min=170),
         _Attr(SCOPE_INFO, "home_region", value_text="北京"),

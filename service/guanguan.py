@@ -131,7 +131,7 @@ class GuanguanService(BaseService):
                 "progressDesc": "",
                 "heartKind": "empty",
                 "img": DEFAULT_ADDRESS_URL,
-                "address": "线下活动地址",
+                "address": "线下见面地址",
             }], False
 
         now = datetime.datetime.now()

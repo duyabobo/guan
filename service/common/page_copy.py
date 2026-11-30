@@ -4,14 +4,14 @@
 from service.common.phone_number import PHONE_CODE_LENGTH, PHONE_DIGIT_COUNT
 
 _PRIVACY_BODY = (
-    "您可以通过语音方式录入个人信息和期望，并使用这些信息去匹配和参加线下见面活动。"
+    "您可以通过语音方式录入个人信息和期望，并使用这些信息去匹配和参加线下见面。"
     "您的信息只会被您自己或您见面的人看到。"
 )
 
 
 def list_page_copy():
     return {
-        "listTitle": "见面",
+        "listTitle": "线下见面",
         "entryTitle": "关关雎鸠",
         "shareTitle": "关关雎鸠",
         "showHeart": True,
@@ -65,8 +65,8 @@ def guan_info_copy():
         "infoTitle": "ta的信息",
         "requirementTitle": "ta的期望",
         "emptyText": "还没有可展示的对象资料",
-        "shareLabel": "安全活动，分享亲友",
-        "shareCardTitle": "安全活动",
+        "shareLabel": "安全见面，分享亲友",
+        "shareCardTitle": "安全见面",
         "shareTitle": "关关雎鸠",
     }
     copy.update(phone_gate_copy())

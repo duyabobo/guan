@@ -34,7 +34,7 @@ PROGRESS_DESC = {
     PROGRESS_NO_CONFIG: "待配置",
     PROGRESS_NOT_SELECTED: "待选择",
     PROGRESS_SELECTED: "等待中",
-    PROGRESS_WAIT_MEET: "待活动",
+    PROGRESS_WAIT_MEET: "待见面",
     PROGRESS_MET: "待确认",
     PROGRESS_AGREE: "在一起",
     PROGRESS_DISAGREE: "不合适",
@@ -246,8 +246,8 @@ def get_bottom_buttons(progress_status, op_type, choice_ready=False, my_result=0
     """
     if progress_status == PROGRESS_NOT_SELECTED:
         if op_type == GUAN_INFO_OP_TYPE_INVITE:
-            return [_button("发起活动", "operate", STYLE_START_MEET, False, op_type=op_type)]
-        return [_button("活动", "operate", STYLE_MEET, False, op_type=op_type)]
+            return [_button("发起见面", "operate", STYLE_START_MEET, False, op_type=op_type)]
+        return [_button("见面", "operate", STYLE_MEET, False, op_type=op_type)]
 
     if progress_status == PROGRESS_WAIT_MEET and choice_ready:
         return _fit_buttons()
