@@ -37,13 +37,14 @@ def test_phone_not_required_when_review_on(monkeypatch):
 def test_review_on_does_not_change_copy_or_labels(monkeypatch):
     """审核只关手机号校验，文案和维度标签与正常一致。"""
     monkeypatch.setenv("UNDER_REVIEW", "1")
+    assert list_page_copy()["listTitle"] == "见面"
     assert list_page_copy()["entryTitle"] == "关关雎鸠"
     assert list_page_copy()["showHeart"] is True
-    assert guan_info_copy()["pageTitle"] == "活动详情"
+    assert guan_info_copy()["pageTitle"] == "见面详情"
     detail = match_config_copy()
     assert detail["infoTitle"] == "我的信息"
     assert detail["requirementTitle"] == "我的期望"
-    assert detail["voiceStatus"]["idle"] == "按住说话"
+    assert detail["voiceStatus"]["idle"] == "勇敢发声"
     assert detail["voiceStatus"]["recording"] == "松开发送"
     assert detail["voiceStatus"]["recordingCancel"] == "松开取消"
     assert detail["voiceStatus"]["tooShort"] == "说话时间太短"

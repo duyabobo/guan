@@ -4,16 +4,14 @@
 from service.common.phone_number import PHONE_CODE_LENGTH, PHONE_DIGIT_COUNT
 
 _PRIVACY_BODY = (
-    "点按麦克风后，未验证手机号将先完成验证。"
-    "录音加密保存，并整理为报名信息与参与偏好，用于帮助您找到适合的线下活动；页面不展示原始录音。"
-    "个人信息和期望可通过语音随时更新。"
-    "已报名或确认参加后，不能再录音。"
+    "您可以通过语音方式录入个人信息和期望，并使用这些信息去匹配和参加线下见面活动。"
+    "您的信息只会被您自己或您见面的人看到。"
 )
 
 
 def list_page_copy():
     return {
-        "listTitle": "活动",
+        "listTitle": "见面",
         "entryTitle": "关关雎鸠",
         "shareTitle": "关关雎鸠",
         "showHeart": True,
@@ -47,7 +45,7 @@ def match_config_copy():
         "privacyBody": _PRIVACY_BODY,
         "privacyConfirm": "知道了",
         "voiceStatus": {
-            "idle": "按住说话",
+            "idle": "勇敢发声",
             "recording": "松开发送",
             "recordingCancel": "松开取消",
             "processing": "正在解析，完成后会自动更新",
@@ -63,7 +61,7 @@ def match_config_copy():
 
 def guan_info_copy():
     copy = {
-        "pageTitle": "活动详情",
+        "pageTitle": "见面详情",
         "infoTitle": "ta的信息",
         "requirementTitle": "ta的期望",
         "emptyText": "还没有可展示的对象资料",
