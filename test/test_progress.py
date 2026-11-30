@@ -415,19 +415,19 @@ class TestRelationshipHold:
 class TestMeetShareGuide:
 
     def test_wait_meet_can_share(self):
-        guide = build_meet_share_guide(PROGRESS_WAIT_MEET, "安全见面，分享亲友", viewer=False)
-        assert guide == {"enabled": True, "label": "安全见面，分享亲友"}
+        guide = build_meet_share_guide(PROGRESS_WAIT_MEET, "分享", viewer=False)
+        assert guide == {"enabled": True, "label": "分享"}
 
     def test_other_progress_cannot_share(self):
         for status in (
             PROGRESS_NOT_SELECTED, PROGRESS_SELECTED, PROGRESS_MET,
             PROGRESS_AGREE, PROGRESS_DISAGREE, PROGRESS_NO_CONFIG,
         ):
-            guide = build_meet_share_guide(status, "安全见面，分享亲友", viewer=False)
+            guide = build_meet_share_guide(status, "分享", viewer=False)
             assert guide == {"enabled": False, "label": ""}
 
     def test_viewer_cannot_share(self):
-        guide = build_meet_share_guide(PROGRESS_WAIT_MEET, "安全见面，分享亲友", viewer=True)
+        guide = build_meet_share_guide(PROGRESS_WAIT_MEET, "分享", viewer=True)
         assert guide == {"enabled": False, "label": ""}
 
 
