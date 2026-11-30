@@ -239,6 +239,10 @@ def ensure_regions(conn) -> list[int]:
     return _list_table_ids(conn, 'region')
 
 
+# 演示地点共用一张已在 CDN 上的图，避免详情页地点卡片空白。
+DEMO_ADDRESS_IMG = 'address/beijingshihaidianquwudaokoudonglaishun.png'
+
+
 def _address_seed_rows(region_ids: list[int]) -> list[dict]:
     region_beijing = _pick_id(region_ids, 0)
     region_shanghai = _pick_id(region_ids, 1)
@@ -246,32 +250,32 @@ def _address_seed_rows(region_ids: list[int]) -> list[dict]:
         {
             'name': '北京五道口东来顺', 'description': '人均150 / 老北京涮肉',
             'region_id': region_beijing, 'longitude': 116.339, 'latitude': 40.003,
-            'img_obj_name': '', 'status': 1,
+            'img_obj_name': DEMO_ADDRESS_IMG, 'status': 1,
         },
         {
             'name': '北京三里屯咖啡', 'description': '人均60 / 咖啡约会',
             'region_id': region_beijing, 'longitude': 116.455, 'latitude': 39.937,
-            'img_obj_name': '', 'status': 1,
+            'img_obj_name': DEMO_ADDRESS_IMG, 'status': 1,
         },
         {
             'name': '北京国子监茶馆', 'description': '人均80 / 茶馆',
             'region_id': region_beijing, 'longitude': 116.417, 'latitude': 39.947,
-            'img_obj_name': '', 'status': 1,
+            'img_obj_name': DEMO_ADDRESS_IMG, 'status': 1,
         },
         {
             'name': '北京什刹海小馆', 'description': '人均120 / 小馆',
             'region_id': region_beijing, 'longitude': 116.386, 'latitude': 39.941,
-            'img_obj_name': '', 'status': 1,
+            'img_obj_name': DEMO_ADDRESS_IMG, 'status': 1,
         },
         {
             'name': '北京朝阳公园南门', 'description': '公园散步',
             'region_id': region_beijing, 'longitude': 116.482, 'latitude': 39.933,
-            'img_obj_name': '', 'status': 1,
+            'img_obj_name': DEMO_ADDRESS_IMG, 'status': 1,
         },
         {
             'name': '上海陆家嘴星巴克', 'description': '人均60 / 咖啡约会',
             'region_id': region_shanghai, 'longitude': 121.499, 'latitude': 31.237,
-            'img_obj_name': '', 'status': 1,
+            'img_obj_name': DEMO_ADDRESS_IMG, 'status': 1,
         },
     ]
 
@@ -282,27 +286,27 @@ def _tianjin_address_seed_rows(conn, region_ids: list[int]) -> list[dict]:
         {
             'name': '天津滨江道咖啡', 'description': '人均50 / 咖啡约会',
             'region_id': region_tianjin, 'longitude': 117.176, 'latitude': 39.129,
-            'img_obj_name': '', 'status': 1,
+            'img_obj_name': DEMO_ADDRESS_IMG, 'status': 1,
         },
         {
             'name': '天津意式风情区茶馆', 'description': '人均70 / 茶馆',
             'region_id': region_tianjin, 'longitude': 117.196, 'latitude': 39.134,
-            'img_obj_name': '', 'status': 1,
+            'img_obj_name': DEMO_ADDRESS_IMG, 'status': 1,
         },
         {
             'name': '天津古文化街小馆', 'description': '人均90 / 小吃',
             'region_id': region_tianjin, 'longitude': 117.188, 'latitude': 39.142,
-            'img_obj_name': '', 'status': 1,
+            'img_obj_name': DEMO_ADDRESS_IMG, 'status': 1,
         },
         {
             'name': '天津南开大学东门', 'description': '校园散步',
             'region_id': region_tianjin, 'longitude': 117.172, 'latitude': 39.103,
-            'img_obj_name': '', 'status': 1,
+            'img_obj_name': DEMO_ADDRESS_IMG, 'status': 1,
         },
         {
             'name': '天津之眼河畔', 'description': '河边散步',
             'region_id': region_tianjin, 'longitude': 117.182, 'latitude': 39.154,
-            'img_obj_name': '', 'status': 1,
+            'img_obj_name': DEMO_ADDRESS_IMG, 'status': 1,
         },
     ]
 
@@ -325,20 +329,39 @@ def seed_addresses(conn, region_ids: list[int]) -> list[int]:
     return _insert_if_empty(conn, 'address', _address_seed_rows(region_ids))
 
 
+def _needs_address_img_fill(existing_img, seed_img):
+    return bool(seed_img) and not (existing_img or '').strip()
+
+
+def _address_id_img_by_names(conn, names):
+    """一次取出 name -> (id, img_obj_name)。"""
+    if not names:
+        return {}
+    placeholders = ", ".join(["%s"] * len(names))
+    with conn.cursor() as cur:
+        cur.execute(
+            "SELECT `name`, `id`, `img_obj_name` FROM `address` "
+            "WHERE `status`=1 AND `name` IN (" + placeholders + ")",
+            tuple(names),
+        )
+        return {row[0]: (row[1], row[2]) for row in cur.fetchall()}
+
+
 def ensure_addresses(conn, region_ids: list[int]) -> list[int]:
     """按 mock 地点名称幂等补齐地址，返回 seed 顺序的 id 列表（供 activity 引用）"""
     rows = _all_address_seed_rows(conn, region_ids)
+    existing = _address_id_img_by_names(conn, [row['name'] for row in rows])
     ordered_ids = []
     inserted = 0
+    fill_params = []
     with conn.cursor() as cur:
         for row in rows:
-            cur.execute(
-                "SELECT `id` FROM `address` WHERE `name` = %s AND `status` = 1 LIMIT 1",
-                (row['name'],),
-            )
-            found = cur.fetchone()
+            found = existing.get(row['name'])
             if found:
-                ordered_ids.append(found[0])
+                address_id, img_obj_name = found
+                ordered_ids.append(address_id)
+                if _needs_address_img_fill(img_obj_name, row.get('img_obj_name')):
+                    fill_params.append((row['img_obj_name'], address_id))
                 continue
             cols = list(row.keys())
             placeholders = ', '.join(['%s'] * len(cols))
@@ -349,9 +372,18 @@ def ensure_addresses(conn, region_ids: list[int]) -> list[int]:
             )
             ordered_ids.append(cur.lastrowid)
             inserted += 1
-    if inserted:
+        if fill_params:
+            cur.executemany(
+                "UPDATE `address` SET `img_obj_name`=%s WHERE `id`=%s",
+                fill_params,
+            )
+    img_filled = len(fill_params)
+    if inserted or img_filled:
         conn.commit()
-        logger.info("  [写入] address 补齐 mock 地点 %d 条，ids: %s", inserted, ordered_ids)
+        logger.info(
+            "  [写入] address mock 地点 新增=%s 补图=%s ids=%s",
+            inserted, img_filled, ordered_ids,
+        )
     else:
         logger.info("  [跳过] address mock 地点已齐全，ids: %s", ordered_ids)
     return ordered_ids

@@ -7,9 +7,13 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', 'scripts'))
 
 from init_db import (  # noqa: E402
+    DEMO_ADDRESS_IMG,
     MOCK_PROFILE_BY_PHONE,
     PHONE_GIRL_BEIJING,
+    _address_seed_rows,
     _dims_not_in,
+    _needs_address_img_fill,
+    _tianjin_address_seed_rows,
 )
 
 
@@ -40,3 +44,36 @@ def test_beijing_girl_preview_dims_are_info_only():
     for key in ("school", "major", "job", "hobby"):
         assert key in profile["info"]
         assert key not in profile["requirement"]
+
+
+def test_needs_address_img_fill_only_when_empty():
+    assert _needs_address_img_fill('', DEMO_ADDRESS_IMG) is True
+    assert _needs_address_img_fill('   ', DEMO_ADDRESS_IMG) is True
+    assert _needs_address_img_fill(None, DEMO_ADDRESS_IMG) is True
+    assert _needs_address_img_fill('address/brand/kfc.png', DEMO_ADDRESS_IMG) is False
+    assert _needs_address_img_fill('', '') is False
+
+
+def test_demo_address_seeds_carry_cdn_img():
+    rows = _address_seed_rows([1, 2]) + _tianjin_address_seed_rows(_FakeConn(), [1, 2])
+    assert rows
+    assert all(row['img_obj_name'] == DEMO_ADDRESS_IMG for row in rows)
+
+
+class _FakeConn(object):
+    """天津种子只查市区 id，这里返回固定值。"""
+
+    def cursor(self):
+        return self
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        return False
+
+    def execute(self, sql, params=None):
+        return None
+
+    def fetchone(self):
+        return (1,)
