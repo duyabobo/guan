@@ -30,7 +30,9 @@ sys.path.insert(0, SCRIPT_DIR)
 from clear_user_data import refuse_if_online, wipe_user_state
 from util.const.identity import RUNTIME_UNION_KEY, RUNTIME_UNION_TTL_SEC
 from util.const.match import (
+    MODEL_EDUCATION_211_INDEX,
     MODEL_EDUCATION_985_INDEX,
+    MODEL_EDUCATION_FIRST_TIER_INDEX,
     MODEL_SEX_FEMALE_INDEX,
     MODEL_SEX_MALE_INDEX,
 )
@@ -405,9 +407,37 @@ HOME_SHANGHAI = "上海"
 HOME_TIANJIN = "天津"
 HOME_ALL = "全部"
 
+# 故意写长，方便本地看资料板折行、缩字和点击全文弹层。
+DEMO_LONG_HOME = (
+    "北京市海淀区中关村大街与北四环交汇处附近，平时主要在上地、西二旗和五道口活动"
+)
+DEMO_LONG_MAJOR = (
+    "应用心理学（认知神经与用户研究方向），本科阶段还修过交互设计和基础统计学相关课程"
+)
+DEMO_LONG_JOB = (
+    "互联网产品经理，负责本地生活与线下见面撮合相关需求，日常兼顾数据分析、运营协作和客服反馈整理"
+)
+DEMO_LONG_HOBBY = (
+    "周末喜欢城市徒步和轻装登山，平时也逛独立书店、看展览，偶尔听现场音乐会，接受慢热但持续的相处节奏"
+)
+DEMO_LONG_REQ_HOME = (
+    "希望对方籍贯或常住地在京津冀一带，方便周末见面；不排斥短期出差城市，但暂时不方便长期异地"
+)
+DEMO_LONG_REQ_MAJOR = (
+    "专业不限，理工或人文都可以，更在意表达清楚、愿意一起尝试新事物，能把复杂事情说简单更好"
+)
+DEMO_LONG_REQ_JOB = (
+    "工作稳定即可，互联网、教育、科研、设计相关都欢迎；希望作息相对规律，方便约定线下见面时间"
+)
+DEMO_LONG_REQ_HOBBY = (
+    "希望至少有一项可以一起做的兴趣，比如徒步、读书会、看展或轻度运动；也接受各自保留独处时间"
+)
+
 PHONE_BOY_BEIJING = "13800000001"
 PHONE_GIRL_BEIJING = "13800000002"
 PHONE_BOY_SHANGHAI = "13800000003"
+# 每次 seed 都覆盖写，保证本地长文案演示不被旧短文案卡住。
+OVERWRITE_MOCK_PROFILE_PHONES = frozenset((PHONE_GIRL_BEIJING,))
 PHONE_GIRL_MATCH_TIANJIN = "13800000011"
 PHONE_GIRL_REQUIRE_SHANGHAI = "13800000012"
 PHONE_GIRL_REQUIRE_SHORT = "13800000013"
@@ -435,8 +465,11 @@ MOCK_PROFILE_BY_PHONE = {
     PHONE_GIRL_BEIJING: {
         "info": {
             "sex": SEX_FEMALE, "birth_year": 1998, "height": 163, "weight": 52,
-            "home_region": HOME_BEIJING, "education": MODEL_EDUCATION_985_INDEX, "major": "心理学",
-            "job": "产品经理", "hobby": "徒步、读书",
+            "home_region": DEMO_LONG_HOME,
+            "education": MODEL_EDUCATION_985_INDEX,
+            "major": DEMO_LONG_MAJOR,
+            "job": DEMO_LONG_JOB,
+            "hobby": DEMO_LONG_HOBBY,
         },
         # 期望侧只保留匹配探针已用的维度；展示用的学历/职业等只写 info，避免把可加入场次滤掉。
         "requirement": {
@@ -558,16 +591,21 @@ def ensure_mock_passports(conn):
 
 
 def seed_profile_attrs(conn):
-    """mock 资料按维度补缺，已有维度不覆盖。"""
+    """mock 资料：默认补缺；OVERWRITE_MOCK_PROFILE_PHONES 覆盖写入长文案。"""
     id_by_phone = _passport_id_by_phones(conn, list(MOCK_PROFILE_BY_PHONE))
-    specs = []
+    union_by_passport = _mock_union_by_passport(conn)
+    missing_specs = []
     for phone, profile in MOCK_PROFILE_BY_PHONE.items():
         passport_id = id_by_phone.get(phone)
         if not passport_id:
             logger.warning("  [跳过] 无账号，无法写资料 phone=%s", phone)
             continue
-        specs.append((passport_id, _expand_profile(profile)))
-    _insert_missing_profiles(conn, specs)
+        dims = _expand_profile(profile)
+        if phone in OVERWRITE_MOCK_PROFILE_PHONES:
+            _overwrite_one_profile(conn, passport_id, union_by_passport.get(passport_id), dims)
+            continue
+        missing_specs.append((passport_id, dims))
+    _insert_missing_profiles(conn, missing_specs)
 
 
 def _fmt_time(dt: datetime.datetime) -> str:
@@ -892,26 +930,66 @@ def _insert_missing_profiles(conn, specs):
     logger.info("  [写入] profile_attr 密文 %d 行", written)
 
 
+def _seal_dim_cipher(material, value_min, value_max, value_text):
+    payload = {'value_min': value_min, 'value_max': value_max, 'value_text': value_text}
+    nonce, cipher = seal_json(material, payload)
+    if open_json(material, nonce, cipher) != payload:
+        raise RuntimeError('资料密文无法按原值解开')
+    return nonce, cipher
+
+
+def _insert_sealed_dim(cur, passport_id, scope, dim_key, nonce, cipher):
+    cur.execute(
+        """
+        INSERT INTO `profile_attr` (
+            `passport_id`, `scope`, `dim_key`,
+            `value_min`, `value_max`, `value_text`,
+            `value_nonce`, `value_cipher`, `status`
+        ) VALUES (%s, %s, %s, 0, 0, '', %s, %s, 1)
+        """,
+        (passport_id, scope, dim_key, nonce, cipher),
+    )
+
+
 def _write_profile_cipher(cur, passport_id, material, dims):
     written = 0
     for scope, dim_key, value_min, value_max, value_text in dims:
-        payload = {'value_min': value_min, 'value_max': value_max, 'value_text': value_text}
-        nonce, cipher = seal_json(material, payload)
-        opened = open_json(material, nonce, cipher)
-        if opened != payload:
-            raise RuntimeError('资料密文无法按原值解开')
-        cur.execute(
-            """
-            INSERT INTO `profile_attr` (
-                `passport_id`, `scope`, `dim_key`,
-                `value_min`, `value_max`, `value_text`,
-                `value_nonce`, `value_cipher`, `status`
-            ) VALUES (%s, %s, %s, 0, 0, '', %s, %s, 1)
-            """,
-            (passport_id, scope, dim_key, nonce, cipher),
-        )
+        nonce, cipher = _seal_dim_cipher(material, value_min, value_max, value_text)
+        _insert_sealed_dim(cur, passport_id, scope, dim_key, nonce, cipher)
         written += 1
     return written
+
+
+def _upsert_profile_cipher(cur, passport_id, material, dims):
+    """有则覆盖密文，无则插入。用于刷新演示长文案。"""
+    written = 0
+    for scope, dim_key, value_min, value_max, value_text in dims:
+        nonce, cipher = _seal_dim_cipher(material, value_min, value_max, value_text)
+        cur.execute(
+            """
+            UPDATE `profile_attr`
+            SET `value_min`=0, `value_max`=0, `value_text`='',
+                `value_nonce`=%s, `value_cipher`=%s, `status`=1
+            WHERE `passport_id`=%s AND `scope`=%s AND `dim_key`=%s
+            """,
+            (nonce, cipher, passport_id, scope, dim_key),
+        )
+        if cur.rowcount:
+            written += 1
+            continue
+        _insert_sealed_dim(cur, passport_id, scope, dim_key, nonce, cipher)
+        written += 1
+    return written
+
+
+def _overwrite_one_profile(conn, passport_id, material, dims):
+    if not material:
+        logger.error("没有演示身份密钥，跳过覆盖资料 passport=%s", passport_id)
+        return
+    with conn.cursor() as cur:
+        written = _upsert_profile_cipher(cur, passport_id, material, dims)
+    conn.commit()
+    logger.info("  [覆盖] profile_attr 密文 passport=%s rows=%s", passport_id, written)
 
 
 def _require_empty(conn, table):
@@ -966,29 +1044,31 @@ def _login_user_profile():
             "birth_year": LOGIN_BIRTH_YEAR,
             "height": LOGIN_HEIGHT,
             "weight": LOGIN_WEIGHT,
-            "home_region": HOME_BEIJING,
+            "home_region": DEMO_LONG_HOME,
+            "education": MODEL_EDUCATION_211_INDEX,
+            "major": DEMO_LONG_MAJOR,
+            "job": DEMO_LONG_JOB,
+            "hobby": DEMO_LONG_HOBBY,
         },
         "requirement": {
             "sex": SEX_FEMALE,
             "birth_year": (1994, 2001),
             "height": (155, 175),
             "weight": (45, 65),
-            "home_region": HOME_BEIJING,
+            "home_region": DEMO_LONG_REQ_HOME,
+            "education": (MODEL_EDUCATION_985_INDEX, MODEL_EDUCATION_FIRST_TIER_INDEX),
+            "major": DEMO_LONG_REQ_MAJOR,
+            "job": DEMO_LONG_REQ_JOB,
+            "hobby": DEMO_LONG_REQ_HOBBY,
         },
     }
 
 
 def _fill_login_user_profile(conn, passport_id, material):
-    """只补还没有的维度。用这次登录留在 Redis 里的 unionid 加密。"""
-    dims = _dims_not_in(
-        _expand_profile(_login_user_profile()),
-        _existing_profile_keys(conn, passport_id),
-    )
-    if not dims:
-        logger.info("  [跳过] 登录用户资料已齐 passport=%s", passport_id)
-        return
+    """补缺并覆盖长文案演示维度，方便本地反复看折行效果。"""
+    dims = _expand_profile(_login_user_profile())
     with conn.cursor() as cur:
-        written = _write_profile_cipher(cur, passport_id, material, dims)
+        written = _upsert_profile_cipher(cur, passport_id, material, dims)
     conn.commit()
     logger.info("  [写入] 登录用户资料密文 passport=%s rows=%s", passport_id, written)
 

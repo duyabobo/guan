@@ -8,10 +8,16 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', 'scripts'))
 
 from init_db import (  # noqa: E402
     DEMO_ADDRESS_IMG,
+    DEMO_LONG_HOBBY,
+    DEMO_LONG_JOB,
+    DEMO_LONG_MAJOR,
+    DEMO_LONG_REQ_HOBBY,
     MOCK_PROFILE_BY_PHONE,
+    OVERWRITE_MOCK_PROFILE_PHONES,
     PHONE_GIRL_BEIJING,
     _address_seed_rows,
     _dims_not_in,
+    _login_user_profile,
     _needs_address_img_fill,
     _tianjin_address_seed_rows,
 )
@@ -42,10 +48,21 @@ def test_dims_not_in_all_present_returns_empty():
 def test_beijing_girl_preview_dims_are_info_only():
     """详情展示用维度只写 info，避免期望文案把可加入场次滤掉。"""
     profile = MOCK_PROFILE_BY_PHONE[PHONE_GIRL_BEIJING]
+    assert PHONE_GIRL_BEIJING in OVERWRITE_MOCK_PROFILE_PHONES
     for key in ("education", "major", "job", "hobby"):
         assert key in profile["info"]
         assert key not in profile["requirement"]
     assert profile["info"]["education"] == MODEL_EDUCATION_985_INDEX
+    assert profile["info"]["major"] == DEMO_LONG_MAJOR
+    assert profile["info"]["job"] == DEMO_LONG_JOB
+    assert profile["info"]["hobby"] == DEMO_LONG_HOBBY
+
+
+def test_login_user_profile_has_long_text_on_both_sides():
+    profile = _login_user_profile()
+    assert profile["info"]["hobby"] == DEMO_LONG_HOBBY
+    assert profile["requirement"]["hobby"] == DEMO_LONG_REQ_HOBBY
+    assert profile["requirement"]["education"][0] == MODEL_EDUCATION_985_INDEX
 
 
 def test_needs_address_img_fill_only_when_empty():
