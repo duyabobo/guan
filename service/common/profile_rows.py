@@ -64,6 +64,8 @@ def display_from_attr(dim, row):
     if kind == KIND_CHOICE:
         return _choice_text(dim.choices, row.value_min)
     if kind == KIND_RANGE:
+        if dim.choices:
+            return format_choice_range(dim.choices, row.value_min, row.value_max)
         return format_range(row.value_min, row.value_max, dim.unit)
     if kind == KIND_NUMBER:
         return _number_text(row.value_min, dim.unit)
@@ -80,6 +82,16 @@ def format_range(value_min, value_max, unit):
     if unit:
         text += unit
     return text
+
+
+def format_choice_range(choices, value_min, value_max):
+    low = _choice_text(choices, value_min)
+    high = _choice_text(choices, value_max)
+    if low and high:
+        if low == high:
+            return low
+        return "%s-%s" % (low, high)
+    return low or high
 
 
 def _side_value(dim, scope, attr_index):

@@ -7,7 +7,7 @@
 """
 import logging
 
-from util.const.match import SEX_CHOICE_LIST
+from util.const.match import EDUCATION_CHOICE_LIST, SEX_CHOICE_LIST
 
 logger = logging.getLogger(__name__)
 
@@ -99,9 +99,10 @@ ACTIVE_DIMS = [
         info_field="home_region", requirement_field="home_region",
     ),
     ProfileDim(
-        "school", "毕业学校",
-        info_kind=KIND_TEXT, requirement_kind=KIND_TEXT,
-        info_field="school", requirement_field="school",
+        "education", "最高学历",
+        info_kind=KIND_CHOICE, requirement_kind=KIND_RANGE, choices=EDUCATION_CHOICE_LIST,
+        info_field="education",
+        requirement_min_field="min_education", requirement_max_field="max_education",
     ),
     ProfileDim(
         "major", "专业",
@@ -132,8 +133,8 @@ def extraction_hint():
         if dim.info_field:
             lines.append("%s（报名信息）: %s%s" % (dim.label, dim.info_field, note))
         if dim.requirement_kind == KIND_RANGE and dim.requirement_min_field:
-            lines.append("%s（参与偏好）: %s / %s" % (
-                dim.label, dim.requirement_min_field, dim.requirement_max_field))
+            lines.append("%s（参与偏好）: %s / %s%s" % (
+                dim.label, dim.requirement_min_field, dim.requirement_max_field, note))
         elif dim.requirement_field:
             lines.append("%s（参与偏好）: %s%s" % (dim.label, dim.requirement_field, note))
     return "\n".join(lines)
@@ -163,7 +164,7 @@ def values_from_payload(scope, payload):
 def _pack_dim(dim, scope, payload):
     kind = dim.kind_of(scope)
     if kind == KIND_RANGE:
-        return _pack_range(payload, *dim.range_fields_of(scope))
+        return _pack_range(payload, *dim.range_fields_of(scope), dim.choices or None)
     if kind == KIND_TEXT:
         return _pack_text(payload, dim.field_of(scope))
     return _pack_number(payload, dim.field_of(scope), dim.choices if kind == KIND_CHOICE else None)
@@ -184,31 +185,55 @@ def _coerce_number(value, choices, field):
     if isinstance(value, bool) or value is None:
         return None
     if isinstance(value, int):
-        return value
+        return _bounded_choice_index(value, choices, field)
     if isinstance(value, float):
-        return int(value)
+        return _coerce_number(int(value), choices, field)
     text = str(value).strip()
     if not text:
         return 0
-    if text.lstrip("-").isdigit():
-        return int(text)
+    # 选项标签优先于纯数字：否则「985」会被当成整数 985，而不是学历下标。
     if choices:
         for index, label in enumerate(choices):
             if text == label:
                 return index
+    if text.lstrip("-").isdigit():
+        return _bounded_choice_index(int(text), choices, field)
     logger.info("抽取的选项对不上目录 field=%s", field)
     return None
 
 
-def _pack_range(payload, min_field, max_field):
+def _bounded_choice_index(index, choices, field):
+    if choices is not None and (index < 0 or index >= len(choices)):
+        logger.info("抽取的选项下标越界 field=%s index=%s", field, index)
+        return None
+    return index
+
+
+def _pack_range(payload, min_field, max_field, choices=None):
     if not min_field and not max_field:
         return None
     if min_field not in payload and max_field not in payload:
         return None
     packed = dict(_EMPTY_PACK)
-    packed["value_min"] = int(payload.get(min_field) or 0)
-    packed["value_max"] = int(payload.get(max_field) or 0)
+    if min_field in payload:
+        number = _coerce_range_bound(payload[min_field], choices, min_field)
+        if number is None:
+            return None
+        packed["value_min"] = number
+    if max_field in payload:
+        number = _coerce_range_bound(payload[max_field], choices, max_field)
+        if number is None:
+            return None
+        packed["value_max"] = number
     return packed
+
+
+def _coerce_range_bound(value, choices, field):
+    if choices:
+        return _coerce_number(value, choices, field)
+    if value is None or value == "":
+        return 0
+    return int(value)
 
 
 def _pack_text(payload, field):

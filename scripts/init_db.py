@@ -29,7 +29,11 @@ sys.path.insert(0, SCRIPT_DIR)
 
 from clear_user_data import refuse_if_online, wipe_user_state
 from util.const.identity import RUNTIME_UNION_KEY, RUNTIME_UNION_TTL_SEC
-from util.const.match import MODEL_SEX_FEMALE_INDEX, MODEL_SEX_MALE_INDEX
+from util.const.match import (
+    MODEL_EDUCATION_985_INDEX,
+    MODEL_SEX_FEMALE_INDEX,
+    MODEL_SEX_MALE_INDEX,
+)
 from util.sensitive_cipher import open_json, seal_json, union_lookup
 from util.slot_blind import activity_slot_key
 
@@ -431,10 +435,10 @@ MOCK_PROFILE_BY_PHONE = {
     PHONE_GIRL_BEIJING: {
         "info": {
             "sex": SEX_FEMALE, "birth_year": 1998, "height": 163, "weight": 52,
-            "home_region": HOME_BEIJING, "school": "北京大学", "major": "心理学",
+            "home_region": HOME_BEIJING, "education": MODEL_EDUCATION_985_INDEX, "major": "心理学",
             "job": "产品经理", "hobby": "徒步、读书",
         },
-        # 期望侧只保留匹配探针已用的维度；展示用的学校/职业等只写 info，避免把可加入场次滤掉。
+        # 期望侧只保留匹配探针已用的维度；展示用的学历/职业等只写 info，避免把可加入场次滤掉。
         "requirement": {
             "sex": SEX_MALE, "birth_year": (1990, 2000), "height": (170, 190),
             "weight": (60, 90), "home_region": HOME_BEIJING,

@@ -7,6 +7,13 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
 
 from service.common.profile_catalog import SCOPE_INFO, SCOPE_REQUIREMENT
 from service.common.profile_match import inviter_passport_id, requirement_accepts, rows_to_scope_map
+from util.const.match import (
+    MODEL_EDUCATION_211_INDEX,
+    MODEL_EDUCATION_985_INDEX,
+    MODEL_EDUCATION_COLLEGE_INDEX,
+    MODEL_EDUCATION_FIRST_TIER_INDEX,
+    MODEL_EDUCATION_UNKNOWN_INDEX,
+)
 
 
 class _Attr(object):
@@ -117,3 +124,48 @@ def test_home_region_must_match_text():
     ])
     assert requirement_accepts(matched_info, matched_requirement) is True
     assert requirement_accepts(rejected_info, rejected_requirement) is False
+
+
+def test_education_inside_range_matches():
+    info, requirement = _maps([
+        _Attr(SCOPE_INFO, "education", value_min=MODEL_EDUCATION_211_INDEX),
+        _Attr(
+            SCOPE_REQUIREMENT, "education",
+            value_min=MODEL_EDUCATION_985_INDEX,
+            value_max=MODEL_EDUCATION_FIRST_TIER_INDEX,
+        ),
+    ])
+    assert requirement_accepts(info, requirement) is True
+
+
+def test_education_outside_range_rejects():
+    info, requirement = _maps([
+        _Attr(SCOPE_INFO, "education", value_min=MODEL_EDUCATION_COLLEGE_INDEX),
+        _Attr(
+            SCOPE_REQUIREMENT, "education",
+            value_min=MODEL_EDUCATION_985_INDEX,
+            value_max=MODEL_EDUCATION_211_INDEX,
+        ),
+    ])
+    assert requirement_accepts(info, requirement) is False
+
+
+def test_education_max_only_accepts_same_or_higher():
+    matched_info, requirement = _maps([
+        _Attr(SCOPE_INFO, "education", value_min=MODEL_EDUCATION_985_INDEX),
+        _Attr(
+            SCOPE_REQUIREMENT, "education",
+            value_min=MODEL_EDUCATION_UNKNOWN_INDEX,
+            value_max=MODEL_EDUCATION_211_INDEX,
+        ),
+    ])
+    rejected_info, _ = _maps([
+        _Attr(SCOPE_INFO, "education", value_min=MODEL_EDUCATION_FIRST_TIER_INDEX),
+        _Attr(
+            SCOPE_REQUIREMENT, "education",
+            value_min=MODEL_EDUCATION_UNKNOWN_INDEX,
+            value_max=MODEL_EDUCATION_211_INDEX,
+        ),
+    ])
+    assert requirement_accepts(matched_info, requirement) is True
+    assert requirement_accepts(rejected_info, requirement) is False

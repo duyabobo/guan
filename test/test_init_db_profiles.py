@@ -15,6 +15,7 @@ from init_db import (  # noqa: E402
     _needs_address_img_fill,
     _tianjin_address_seed_rows,
 )
+from util.const.match import MODEL_EDUCATION_985_INDEX
 
 
 def test_dims_not_in_keeps_missing_only():
@@ -41,9 +42,10 @@ def test_dims_not_in_all_present_returns_empty():
 def test_beijing_girl_preview_dims_are_info_only():
     """详情展示用维度只写 info，避免期望文案把可加入场次滤掉。"""
     profile = MOCK_PROFILE_BY_PHONE[PHONE_GIRL_BEIJING]
-    for key in ("school", "major", "job", "hobby"):
+    for key in ("education", "major", "job", "hobby"):
         assert key in profile["info"]
         assert key not in profile["requirement"]
+    assert profile["info"]["education"] == MODEL_EDUCATION_985_INDEX
 
 
 def test_needs_address_img_fill_only_when_empty():

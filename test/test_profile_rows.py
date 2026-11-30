@@ -12,6 +12,7 @@ from service.common.profile_catalog import (
     values_from_payload,
 )
 from service.common.profile_rows import MISSING_MARK, build_rows, missing_required_info_keys
+from util.const.match import MODEL_EDUCATION_211_INDEX, MODEL_EDUCATION_985_INDEX
 
 
 class _Attr(object):
@@ -112,3 +113,27 @@ def test_duplicate_city_prefix_is_collapsed():
     assert rows[0]["infoValue"] == "北京市海淀区"
     assert rows[0]["requirementValue"] == MISSING_MARK
     assert rows[0]["requirementMissing"] is True
+
+
+def test_education_choice_and_range_display():
+    rows = build_rows([
+        _Attr(SCOPE_INFO, "education", value_min=MODEL_EDUCATION_985_INDEX),
+        _Attr(
+            SCOPE_REQUIREMENT, "education",
+            value_min=MODEL_EDUCATION_985_INDEX,
+            value_max=MODEL_EDUCATION_211_INDEX,
+        ),
+    ])
+    education = next(row for row in rows if row["dimKey"] == "education")
+    assert education["label"] == "最高学历"
+    assert education["infoValue"] == "985"
+    assert education["requirementValue"] == "985-211"
+    assert education["required"] is False
+    same_bound = build_rows([
+        _Attr(
+            SCOPE_REQUIREMENT, "education",
+            value_min=MODEL_EDUCATION_211_INDEX,
+            value_max=MODEL_EDUCATION_211_INDEX,
+        ),
+    ])
+    assert same_bound[0]["requirementValue"] == "211"
