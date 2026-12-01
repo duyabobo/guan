@@ -21,7 +21,7 @@ from util.const.match import (
 
 _LIVE_DIMS = (
     "sex", "birth_year", "height", "weight", "home_region",
-    "education", "major", "job", "hobby",
+    "education", "major", "job",
 )
 
 
@@ -31,7 +31,8 @@ def test_catalog_keeps_personal_dims_only():
     labels = {dim.key: dim.label for dim in ACTIVE_DIMS}
     assert labels["birth_year"] == "出生年份"
     assert labels["education"] == "最高学历"
-    assert labels["hobby"] == "兴趣爱好"
+    assert labels["job"] == "职业"
+    assert "hobby" not in labels
 
 
 def test_extraction_hint_follows_catalog():
@@ -42,7 +43,8 @@ def test_extraction_hint_follows_catalog():
     assert "min_education" in hint
     assert "985" in hint
     assert "major" in hint
-    assert "hobby" in hint
+    assert "job" in hint
+    assert "hobby" not in hint
     assert "报名信息" in hint
     assert "参与偏好" in hint
     assert "个人信息" not in hint
@@ -64,6 +66,7 @@ def test_payload_packs_education_and_ignores_unknown_fields():
         "education_level": 4,
         "study_from_year": 2014,
         "marriage": "未婚",
+        "hobby": "徒步",
     })
     requirement = values_from_payload(SCOPE_REQUIREMENT, {
         "home_region": "北京",
@@ -71,6 +74,7 @@ def test_payload_packs_education_and_ignores_unknown_fields():
         "max_education": "一本",
         "job": "工程师",
         "work": "旧职业字段",
+        "hobby": "户外",
     })
     assert info["education"]["value_min"] == MODEL_EDUCATION_985_INDEX
     assert info["home_region"]["value_text"] == "天津"
@@ -78,10 +82,12 @@ def test_payload_packs_education_and_ignores_unknown_fields():
     assert "education_level" not in info
     assert "study_from_year" not in info
     assert "marriage" not in info
+    assert "hobby" not in info
     assert requirement["education"]["value_min"] == MODEL_EDUCATION_211_INDEX
     assert requirement["education"]["value_max"] == MODEL_EDUCATION_FIRST_TIER_INDEX
     assert requirement["job"]["value_text"] == "工程师"
     assert "work" not in requirement
+    assert "hobby" not in requirement
 
 
 def test_education_numeric_label_is_not_raw_int():

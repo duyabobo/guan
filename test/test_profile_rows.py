@@ -88,9 +88,9 @@ def test_show_all_keeps_unmentioned_dims_empty():
     assert height["requirementValue"] == MISSING_MARK
     assert height["required"] is True
     assert weight["required"] is True
-    hobby = next(row for row in rows if row["dimKey"] == "hobby")
-    assert hobby["required"] is False
-    assert hobby["infoValue"] == MISSING_MARK
+    job = next(row for row in rows if row["dimKey"] == "job")
+    assert job["required"] is False
+    assert job["infoValue"] == MISSING_MARK
 
 
 def test_values_from_payload_packs_single_and_range():

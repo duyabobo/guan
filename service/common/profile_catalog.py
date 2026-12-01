@@ -114,11 +114,6 @@ ACTIVE_DIMS = [
         info_kind=KIND_TEXT, requirement_kind=KIND_TEXT,
         info_field="job", requirement_field="job",
     ),
-    ProfileDim(
-        "hobby", "兴趣爱好",
-        info_kind=KIND_TEXT, requirement_kind=KIND_TEXT,
-        info_field="hobby", requirement_field="hobby",
-    ),
 ]
 
 # 加入活动之前，个人信息里这些维度必须有值。顺序与上面的展示顺序一致。

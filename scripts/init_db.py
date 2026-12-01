@@ -417,9 +417,6 @@ DEMO_LONG_MAJOR = (
 DEMO_LONG_JOB = (
     "互联网产品经理，负责本地生活与线下见面撮合相关需求，日常兼顾数据分析、运营协作和客服反馈整理"
 )
-DEMO_LONG_HOBBY = (
-    "周末喜欢城市徒步和轻装登山，平时也逛独立书店、看展览，偶尔听现场音乐会，接受慢热但持续的相处节奏"
-)
 DEMO_LONG_REQ_HOME = (
     "希望对方籍贯或常住地在京津冀一带，方便周末见面；不排斥短期出差城市，但暂时不方便长期异地"
 )
@@ -428,9 +425,6 @@ DEMO_LONG_REQ_MAJOR = (
 )
 DEMO_LONG_REQ_JOB = (
     "工作稳定即可，互联网、教育、科研、设计相关都欢迎；希望作息相对规律，方便约定线下见面时间"
-)
-DEMO_LONG_REQ_HOBBY = (
-    "希望至少有一项可以一起做的兴趣，比如徒步、读书会、看展或轻度运动；也接受各自保留独处时间"
 )
 
 PHONE_BOY_BEIJING = "13800000001"
@@ -469,7 +463,6 @@ MOCK_PROFILE_BY_PHONE = {
             "education": MODEL_EDUCATION_985_INDEX,
             "major": DEMO_LONG_MAJOR,
             "job": DEMO_LONG_JOB,
-            "hobby": DEMO_LONG_HOBBY,
         },
         # 期望侧只保留匹配探针已用的维度；展示用的学历/职业等只写 info，避免把可加入场次滤掉。
         "requirement": {
@@ -1048,7 +1041,6 @@ def _login_user_profile():
             "education": MODEL_EDUCATION_211_INDEX,
             "major": DEMO_LONG_MAJOR,
             "job": DEMO_LONG_JOB,
-            "hobby": DEMO_LONG_HOBBY,
         },
         "requirement": {
             "sex": SEX_FEMALE,
@@ -1059,7 +1051,6 @@ def _login_user_profile():
             "education": (MODEL_EDUCATION_985_INDEX, MODEL_EDUCATION_FIRST_TIER_INDEX),
             "major": DEMO_LONG_REQ_MAJOR,
             "job": DEMO_LONG_REQ_JOB,
-            "hobby": DEMO_LONG_REQ_HOBBY,
         },
     }
 
