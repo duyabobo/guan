@@ -5,11 +5,10 @@
 每次只补「下一周六」9:00 到 12:00（含 12:00），每半小时一场。
 本周六上午已全部过点则补再下一个周六。已有同地点同时段则跳过。
 门店来自已导入的 OSM 肯德基地址（img_obj_name=address/brand/kfc.png）。
-仅用名称含「肯德基/KFC」的地址；裸名会规范成「肯德基xx店」。
+仅用名称含「肯德基/KFC」的地址；裸名会规范成「肯德基(xx店)」。
 """
 import datetime
 import os
-import re
 import sys
 
 current_dir = os.path.dirname(os.path.realpath(__file__))
@@ -17,6 +16,7 @@ sys.path.append(os.path.dirname(current_dir))
 
 from sqlalchemy import bindparam, text
 
+from script.brand_store_name import brand_display_name
 from service.weekend_activity_supply import (
     activities_to_add,
     weekend_slot_times,
@@ -30,14 +30,7 @@ KFC_IMAGE = "address/brand/kfc.png"
 KFC_NAME_ZH = "%肯德基%"
 KFC_NAME_EN = "%KFC%"
 MEETUP_POINT_NAME_SUFFIX = "%活动点"
-DEFAULT_STORE_NAME = "肯德基门店"
-BARE_KFC_NAMES = frozenset({"肯德基", "KFC", "肯德基 KFC", "kfc", DEFAULT_STORE_NAME})
-NAME_LIMIT = 256
-HINT_LIMIT = 32
-_STREET_HINT = re.compile(r"[路街道巷大道里园广场]")
-_ADMIN_ONLY = re.compile(r"^[\u4e00-\u9fff]+省\s*[\u4e00-\u9fff]+市$")
-_CITY_ONLY = re.compile(r"^[\u4e00-\u9fff]+市(\s*[\u4e00-\u9fff]+市)?$")
-_BAD_DERIVED_NAME = re.compile(r"未标注|市.+市店$")
+KFC_BRAND = "肯德基"
 
 _BRAND_ADDRESS_ROWS = text(
     """
@@ -123,28 +116,14 @@ def fill_weekend_activities(session, now=None):
 
 
 def store_display_name(name, description="", city="", area=""):
-    """把裸「肯德基」或劣质派生名规范成「肯德基xx店」。"""
-    raw = (name or "").strip()
-    if _keep_existing_store_name(raw):
-        return raw[:NAME_LIMIT]
-    hint = _branch_hint(description, city, area)
-    if not hint:
-        return DEFAULT_STORE_NAME
-    return _with_kfc_store_suffix(hint)[:NAME_LIMIT]
-
-
-def _keep_existing_store_name(name):
-    if name in BARE_KFC_NAMES:
-        return False
-    if _BAD_DERIVED_NAME.search(name):
-        return False
-    return True
-
-
-def _with_kfc_store_suffix(hint):
-    if hint.startswith("肯德基"):
-        return hint if hint.endswith("店") else f"{hint}店"
-    return f"肯德基{hint}" if hint.endswith("店") else f"肯德基{hint}店"
+    """把裸「肯德基」或劣质派生名规范成「肯德基(xx店)」。"""
+    return brand_display_name(
+        KFC_BRAND,
+        name,
+        street=description,
+        area=area,
+        city=city,
+    )
 
 
 def _prepare_kfc_addresses(session):
@@ -168,43 +147,6 @@ def _prepare_kfc_addresses(session):
     if renames:
         session.execute(_RENAME_ADDRESS, renames)
     return address_ids
-
-
-def _branch_hint(description, city, area):
-    desc = (description or "").strip()
-    if desc and _usable_street_hint(desc):
-        return _clip_hint(desc)
-    area_text = _clean_admin(area)
-    if area_text:
-        return _clip_hint(area_text)
-    city_text = _clean_admin(city)
-    if city_text:
-        if city_text.endswith("市") and len(city_text) > 1:
-            city_text = city_text[:-1]
-        return _clip_hint(city_text)
-    return ""
-
-
-def _clean_admin(value):
-    text = (value or "").strip()
-    if not text or "未标注" in text:
-        return ""
-    return text
-
-
-def _usable_street_hint(description):
-    if not description or "未标注" in description:
-        return False
-    if _ADMIN_ONLY.match(description) or _CITY_ONLY.match(description):
-        return False
-    if _STREET_HINT.search(description):
-        return True
-    return "省" not in description and "市" not in description
-
-
-def _clip_hint(text):
-    cleaned = re.sub(r"\s+", "", text.strip())
-    return cleaned[:HINT_LIMIT]
 
 
 def _retire_empty(session, statement, params):

@@ -13,6 +13,8 @@ services:
         condition: service_healthy
     volumes:
       - ./log:/app/log
+      # 百度扫店断点/POI 落盘，避免 rebuild 丢数据
+      - ./script/baidu_store_scan/data:/app/script/baidu_store_scan/data
       # 宿主机证书挂进容器。容器内路径要和 GUAN_HTTPS_* 一致。
       # 不要用 SSL_CERT_FILE：OpenSSL/httpx 会把它当出站 CA 包，方舟等 HTTPS 会 SSL 失败。
       - ${SSL_CERT_HOST:-/home/guan/service.pem}:/home/guan/service.pem:ro

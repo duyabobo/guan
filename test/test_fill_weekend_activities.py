@@ -128,11 +128,11 @@ class MemorySession:
 
 def test_store_display_name_uses_street_or_city():
     assert store_display_name("肯德基(沙湾大道店)") == "肯德基(沙湾大道店)"
-    assert store_display_name("肯德基", description="文三路") == "肯德基文三路店"
-    assert store_display_name("肯德基", description="浙江省 杭州市", city="杭州市") == "肯德基杭州店"
-    assert store_display_name("肯德基上海市上海市店", city="上海市") == "肯德基上海店"
+    assert store_display_name("肯德基", description="文三路") == "肯德基(文三路店)"
+    assert store_display_name("肯德基", description="浙江省 杭州市", city="杭州市") == "肯德基(杭州店)"
+    assert store_display_name("肯德基上海市上海市店", city="上海市") == "肯德基(上海店)"
     assert store_display_name("肯德基未标注未标注店", description="未标注未标注") == "肯德基门店"
-    assert store_display_name("KFC", area="雁塔区") == "肯德基雁塔区店"
+    assert store_display_name("KFC", area="雁塔区") == "肯德基(雁塔区店)"
     assert store_display_name("肯德基") == "肯德基门店"
 
 
@@ -145,7 +145,7 @@ def test_fill_writes_kfc_slots_then_skips_existing():
     assert created == 2 * len(slots)
     names = {row["name"] for row in session.addresses}
     assert "肯德基南京路店" in names
-    assert "肯德基和平路店" in names
+    assert "肯德基(和平路店)" in names
     assert {row["state"] for row in session.activities} == {MODEL_ACTIVITY_STATE_EMPTY}
     assert fill_weekend_activities(session, SATURDAY_MORNING) == 0
 

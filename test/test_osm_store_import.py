@@ -65,8 +65,28 @@ def test_store_from_wgs_converts_and_keeps_brand():
     assert store.longitude != 116.34001
 
 
-def test_store_rejects_delivery_and_outside_china():
+def test_store_from_wgs_joins_bare_name_with_street():
+    store = store_from_wgs(_tags(name="肯德基"), 116.34001, 39.99001, [_beijing()])
+    assert store.name == "肯德基(成府路店)"
+    assert store.description == "成府路"
+
+
+def test_store_from_wgs_uses_nominatim_road_fallback():
+    tags = _tags(name="肯德基", **{"addr:street": "", "addr:full": ""})
+    store = store_from_wgs(
+        tags, 116.34001, 39.99001, [_beijing()], road_fallback="金榜园西侧路",
+    )
+    assert store.name == "肯德基(金榜园西侧路店)"
+    assert store.description == "金榜园西侧路"
+
+
+def test_store_rejects_delivery_pickup_and_outside_china():
     assert store_from_wgs(_tags(name="肯德基宅急送(五道口)"), 116.34, 39.99, [_beijing()]) is None
+    assert store_from_wgs(_tags(name="肯德基车速取餐点(枞阳财富广场店)"), 116.34, 39.99, [_beijing()]) is None
+    assert store_from_wgs(
+        _tags(name="肯德基", **{"addr:street": "得来速专用车道"}), 116.34, 39.99, [_beijing()],
+    ) is None
+    assert store_from_wgs(_tags(name="肯德基(北辰快速路店)"), 116.34, 39.99, [_beijing()]) is not None
     assert store_from_wgs(_tags(), 2.0, 2.0, [_beijing()]) is None
 
 
@@ -78,6 +98,11 @@ def test_mcdonald_and_empty_address_fallback():
     store = store_from_wgs(tags, 116.34, 39.99, [_beijing()])
     assert store.image == "address/brand/mcdonalds.jpg"
     assert store.description == "北京市 北京市 海淀区"
+
+
+def test_brand_wikidata_accepts_official_kfc_id():
+    assert brand_of_tags({"brand:wikidata": "Q524757"}).keyword == "肯德基"
+    assert brand_of_tags({"brand:wikidata": "Q177054"}).keyword == "肯德基"
 
 
 def test_brand_of_tags_matches_name_fallback():

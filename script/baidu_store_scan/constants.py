@@ -1,0 +1,47 @@
+#! /usr/bin/env python
+# -*- coding: utf-8 -*-
+import os
+
+PACKAGE_DIR = os.path.dirname(os.path.abspath(__file__))
+DATA_DIR = os.path.join(PACKAGE_DIR, "data")
+DEFAULT_BRANDS_PATH = os.path.join(PACKAGE_DIR, "brands.json")
+DEFAULT_STATE_PATH = os.path.join(DATA_DIR, "scan_state.json")
+DEFAULT_POIS_PATH = os.path.join(DATA_DIR, "pois.jsonl")
+
+BAIDU_HOST = "https://api.map.baidu.com"
+REGION_PATH = "/place/v3/region"
+AROUND_PATH = "/place/v3/around"
+DISTRICT_PATH = "/api_region_search/v1/"
+
+PAGE_SIZE = 20
+PLACE_TOTAL_CAP = 150
+# 0=不设本地上限，跑到接口返回超额再停
+DEFAULT_DAILY_PLACE_QUOTA = 0
+REQUEST_INTERVAL_SEC = 0.35
+REQUEST_TIMEOUT_SEC = 30
+MIN_AROUND_RADIUS_M = 400
+DEFAULT_DISTRICT_AROUND_RADIUS_M = 12000
+METERS_PER_DEGREE_LAT = 111320.0
+MIN_COS_LATITUDE = 0.2
+AROUND_CHILD_OFFSET_RATIO = 0.5
+BBOX_RADIUS_PADDING = 1.2
+
+# 百度 place 入参坐标类型：1=WGS84，2=GCJ02
+COORD_TYPE_WGS84 = 1
+COORD_TYPE_GCJ02 = 2
+
+STATUS_OK = 0
+STATUS_QUOTA_EXCEEDED = 302
+STATUS_QUOTA_CHECK_FAILED = 4
+QUOTA_EXCEEDED_STATUSES = frozenset((STATUS_QUOTA_EXCEEDED, STATUS_QUOTA_CHECK_FAILED))
+
+ENV_AK = "BAIDU_MAP_AK"
+ENV_SK = "BAIDU_MAP_SK"
+DEFAULT_AK = "Xz6BSd5RowK3CN6R342xKBw1i3CoM9r4"
+DEFAULT_SK = ""
+
+TASK_KIND_REGION = "region"
+TASK_KIND_AROUND = "around"
+LEVEL_CITY = "city"
+LEVEL_DISTRICT = "district"
+LEVEL_AROUND = "around"

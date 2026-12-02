@@ -29,6 +29,8 @@ if PROJECT_ROOT not in sys.path:
 import osmium
 import pymysql
 
+from script.brand_place_exclude import is_excluded_brand_place
+from script.brand_store_name import brand_display_name
 from script.osm_city_bbox import CITY_BBOX_ROWS
 from util.const.match import MODEL_STATUS_YES
 
@@ -51,7 +53,6 @@ CHINA_LNG_MAX = 136.0
 CHINA_LAT_MIN = 3.0
 CHINA_LAT_MAX = 54.0
 USER_AGENT = "guan-osm-store-import/2.0"
-EXCLUDE_NAME_PARTS = ("宅急送", "外卖", "配送", "配送站")
 FALLBACK_PROVINCE = "未标注"
 FALLBACK_CITY = "未标注"
 
@@ -60,15 +61,15 @@ EE = 0.00669342162296594323
 GCJ_OFFSET_LNG = 105.0
 GCJ_OFFSET_LAT = 35.0
 
-Brand = namedtuple("Brand", "keyword image wikidata aliases")
+Brand = namedtuple("Brand", "keyword image wikidata_ids aliases")
 City = namedtuple("City", "name province south west north east")
 Store = namedtuple(
     "Store", "name description province city area longitude latitude image"
 )
 
 BRANDS = (
-    Brand("肯德基", "address/brand/kfc.png", "Q177054", ("kfc",)),
-    Brand("麦当劳", "address/brand/mcdonalds.jpg", "Q38076", ("mcdonald",)),
+    Brand("肯德基", "address/brand/kfc.png", ("Q524757", "Q177054"), ("kfc",)),
+    Brand("麦当劳", "address/brand/mcdonalds.jpg", ("Q38076",), ("mcdonald",)),
 )
 
 def _cities_from_rows(rows):
@@ -163,7 +164,7 @@ def brand_of_tags(tags):
     tags = tags or {}
     wikidata = plain_text(tags.get("brand:wikidata"))
     for brand in BRANDS:
-        if wikidata == brand.wikidata:
+        if wikidata and wikidata in brand.wikidata_ids:
             return brand
     blob = " ".join(
         plain_text(tags.get(key))
@@ -247,19 +248,30 @@ def resolve_admin(tags, wgs_lng, wgs_lat, cities):
     return province, city, area
 
 
-def store_from_wgs(tags, wgs_lng, wgs_lat, cities=CITY_BBOXES):
+def store_from_wgs(tags, wgs_lng, wgs_lat, cities=CITY_BBOXES, road_fallback=""):
     brand = brand_of_tags(tags)
     if brand is None:
         return None
-    name = clip(plain_text(tags.get("name") or tags.get("name:zh") or brand.keyword), NAME_LIMIT)
-    if any(part in name for part in EXCLUDE_NAME_PARTS):
+    raw_name = clip(plain_text(tags.get("name") or tags.get("name:zh") or brand.keyword), NAME_LIMIT)
+    street = plain_text(tags.get("addr:street"))
+    address = plain_text(tags.get("addr:full")) or street
+    if is_excluded_brand_place(raw_name, address):
         return None
     if out_of_china(wgs_lng, wgs_lat):
         return None
     longitude, latitude = wgs84_to_gcj02(wgs_lng, wgs_lat)
     province, city, area = resolve_admin(tags, wgs_lng, wgs_lat, cities)
-    address = plain_text(tags.get("addr:full") or tags.get("addr:street"))
     description = address or " ".join(part for part in (province, city, area) if part)
+    if road_fallback and not street:
+        description = road_fallback or description
+    name = brand_display_name(
+        brand.keyword,
+        raw_name,
+        street=street or address,
+        area=area,
+        city=city,
+        road_fallback=road_fallback,
+    )
     return Store(
         name,
         clip(description, DESCRIPTION_LIMIT),
@@ -311,7 +323,7 @@ class BrandHandler(osmium.SimpleHandler):
         if brand_of_tags(node.tags) is None:
             return
         self.points.append(
-            (tags_to_dict(node.tags), node.location.lon, node.location.lat)
+            (node.id, tags_to_dict(node.tags), node.location.lon, node.location.lat)
         )
 
 
@@ -323,16 +335,31 @@ def collect_brand_points(pbf_path):
     return handler.points
 
 
-def stores_from_points(points, cities=CITY_BBOXES, place_names=None):
+def stores_from_points(points, cities=CITY_BBOXES, place_names=None, road_by_osm_id=None):
     stores = []
-    for tags, wgs_lng, wgs_lat in points:
-        store = store_from_wgs(tags, wgs_lng, wgs_lat, cities)
+    road_by_osm_id = road_by_osm_id or {}
+    for point in points:
+        osm_id, tags, wgs_lng, wgs_lat = unpack_point(point)
+        store = store_from_wgs(
+            tags,
+            wgs_lng,
+            wgs_lat,
+            cities,
+            road_fallback=road_by_osm_id.get(osm_id, ""),
+        )
         if not store:
             continue
         if place_names and not place_selected(store, place_names):
             continue
         stores.append(store)
     return dedup_stores(stores)
+
+
+def unpack_point(point):
+    if len(point) == 4:
+        return point
+    tags, wgs_lng, wgs_lat = point
+    return 0, tags, wgs_lng, wgs_lat
 
 
 def load_env_file():
@@ -447,6 +474,32 @@ class AddressWriter(object):
                 cur.executemany(INSERT_ADDRESS_SQL, [self._row(store) for store in batch])
         self.conn.commit()
         for store in fresh:
+            self.keys.add(store_identity(store.name, store.longitude, store.latitude))
+        return len(fresh)
+
+    def insert_bound_stores(self, bound_stores):
+        """按已有 region_id 写入 address，不再新建 region。bound_stores: [(Store, region_id), ...]。"""
+        fresh = []
+        seen = set(self.keys)
+        for store, region_id in bound_stores:
+            if store is None or region_id is None:
+                continue
+            key = store_identity(store.name, store.longitude, store.latitude)
+            if key in seen:
+                continue
+            seen.add(key)
+            fresh.append((store, int(region_id)))
+        if not fresh:
+            return 0
+        with self.conn.cursor() as cur:
+            for start in range(0, len(fresh), INSERT_BATCH):
+                batch = fresh[start:start + INSERT_BATCH]
+                cur.executemany(
+                    INSERT_ADDRESS_SQL,
+                    [address_values(store, region_id) for store, region_id in batch],
+                )
+        self.conn.commit()
+        for store, _region_id in fresh:
             self.keys.add(store_identity(store.name, store.longitude, store.latitude))
         return len(fresh)
 
