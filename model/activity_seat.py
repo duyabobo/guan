@@ -23,8 +23,7 @@ class ActivitySeatModel(BaseModel):
     id = Column(Integer, primary_key=True)
     passport_id = Column(Integer, default=0)
     slot_key = Column(String(64), default='')
-    nonce = Column(String(32), default='')
-    cipher_text = Column(LargeBinary)
+    cipher_text = Column(LargeBinary)  # nonce||cipher+tag
     status = Column(Integer, default=1)
     update_time = Column(TIMESTAMP, default=func.now(), onupdate=func.now())
     create_time = Column(TIMESTAMP, default=func.now())
@@ -56,7 +55,7 @@ class ActivitySeatModel(BaseModel):
         ).all()
 
     @classmethod
-    def save_seat(cls, passport_id, slot_key, nonce, cipher_text):
+    def save_seat(cls, passport_id, slot_key, cipher_text):
         session = getDbSession()
         row = session.query(cls).filter(
             cls.passport_id == passport_id,
@@ -66,13 +65,11 @@ class ActivitySeatModel(BaseModel):
             session.add(cls(
                 passport_id=passport_id,
                 slot_key=slot_key,
-                nonce=nonce,
                 cipher_text=cipher_text,
                 status=match.MODEL_STATUS_YES,
             ))
             logger.info("已写入活动座位 passport=%s", passport_id)
             return
-        row.nonce = nonce
         row.cipher_text = cipher_text
         row.status = match.MODEL_STATUS_YES
         logger.info("已更新活动座位 passport=%s", passport_id)

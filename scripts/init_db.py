@@ -36,7 +36,7 @@ from util.const.match import (
     MODEL_SEX_FEMALE_INDEX,
     MODEL_SEX_MALE_INDEX,
 )
-from util.sensitive_cipher import open_json, seal_json, union_lookup
+from util.sensitive_cipher import open_json, seal_json, union_fingerprint
 from util.slot_blind import activity_slot_key
 
 logging.basicConfig(
@@ -557,17 +557,17 @@ def seed_runtime_unions(conn):
 
 def seed_passports(conn) -> list[int]:
     rows = [
-        {'phone': '', 'unionid': union_lookup(_mock_unionid(phone)), 'status': 1}
+        {'phone': '', 'unionid': union_fingerprint(_mock_unionid(phone)), 'status': 1}
         for phone in MOCK_PASSPORT_PHONES
     ]
     return _insert_if_empty(conn, 'passport', rows)
 
 
 def ensure_mock_passports(conn):
-    """按演示 unionid 查找值补齐。手机号不入库。"""
+    """按演示 unionid fingerprint 补齐。手机号不入库。"""
     existing = _passport_id_by_phones(conn, list(MOCK_PASSPORT_PHONES))
     missing = [
-        (union_lookup(_mock_unionid(phone)),)
+        (union_fingerprint(_mock_unionid(phone)),)
         for phone in MOCK_PASSPORT_PHONES
         if phone not in existing
     ]
@@ -689,10 +689,7 @@ def seed_activities(conn, passport_ids: list[int], address_ids: list[int]) -> li
             'state': 0, 'boy_meet_result': 0, 'girl_meet_result': 0, 'status': 1,
         },
     ]
-    occupants = [(row['boy_passport_id'], row['girl_passport_id']) for row in rows]
-    for row in rows:
-        row['boy_passport_id'] = 0
-        row['girl_passport_id'] = 0
+    occupants = [(row.pop('boy_passport_id'), row.pop('girl_passport_id')) for row in rows]
     activity_ids = _insert_if_empty(conn, 'activity', rows)
     _seal_meeting_seats(conn, list(zip(activity_ids, occupants)))
     return activity_ids
@@ -721,8 +718,7 @@ def _upsert_demo_empty_activity(conn, address_id: int, start: datetime.datetime)
         cur.execute(
             """
             SELECT `id` FROM `activity`
-            WHERE `address_id` = %s AND `state` = 0
-              AND `boy_passport_id` = 0 AND `girl_passport_id` = 0 AND `status` = 1
+            WHERE `address_id` = %s AND `state` = 0 AND `status` = 1
             ORDER BY `start_time` DESC
             LIMIT 1
             """,
@@ -739,9 +735,9 @@ def _upsert_demo_empty_activity(conn, address_id: int, start: datetime.datetime)
         cur.execute(
             """
             INSERT INTO `activity` (
-                address_id, start_time, boy_passport_id, girl_passport_id,
+                address_id, start_time,
                 state, boy_meet_result, girl_meet_result, status
-            ) VALUES (%s, %s, 0, 0, 0, 0, 0, 1)
+            ) VALUES (%s, %s, 0, 0, 0, 1)
             """,
             (address_id, start_str),
         )
@@ -787,11 +783,6 @@ def ensure_empty_slot_activities(conn, address_ids: list[int]) -> list[int]:
     return touched_ids
 
 
-def seed_shares(conn, passport_ids: list[int]) -> list[int]:
-    rows = [
-        {'share_passport_id': passport_ids[0], 'accept_passport_id': passport_ids[2], 'status': 1},
-    ]
-    return _insert_if_empty(conn, 'share', rows)
 
 
 # ── 当前登录用户的可测数据 ─────────────────────────────────────────────────────
@@ -838,7 +829,7 @@ def _passport_id_by_phones(conn, phones):
     if not phones:
         return {}
     key_by_phone = {
-        phone: union_lookup(_mock_unionid(phone))
+        phone: union_fingerprint(_mock_unionid(phone))
         for phone in phones
         if phone in MOCK_PASSPORT_PHONES
     }
@@ -925,30 +916,28 @@ def _insert_missing_profiles(conn, specs):
 
 def _seal_dim_cipher(material, value_min, value_max, value_text):
     payload = {'value_min': value_min, 'value_max': value_max, 'value_text': value_text}
-    nonce, cipher = seal_json(material, payload)
-    if open_json(material, nonce, cipher) != payload:
+    blob = seal_json(material, payload)
+    if open_json(material, blob) != payload:
         raise RuntimeError('资料密文无法按原值解开')
-    return nonce, cipher
+    return blob
 
 
-def _insert_sealed_dim(cur, passport_id, scope, dim_key, nonce, cipher):
+def _insert_sealed_dim(cur, passport_id, scope, dim_key, blob):
     cur.execute(
         """
         INSERT INTO `profile_attr` (
-            `passport_id`, `scope`, `dim_key`,
-            `value_min`, `value_max`, `value_text`,
-            `value_nonce`, `value_cipher`, `status`
-        ) VALUES (%s, %s, %s, 0, 0, '', %s, %s, 1)
+            `passport_id`, `scope`, `dim_key`, `value_cipher`, `status`
+        ) VALUES (%s, %s, %s, %s, 1)
         """,
-        (passport_id, scope, dim_key, nonce, cipher),
+        (passport_id, scope, dim_key, blob),
     )
 
 
 def _write_profile_cipher(cur, passport_id, material, dims):
     written = 0
     for scope, dim_key, value_min, value_max, value_text in dims:
-        nonce, cipher = _seal_dim_cipher(material, value_min, value_max, value_text)
-        _insert_sealed_dim(cur, passport_id, scope, dim_key, nonce, cipher)
+        blob = _seal_dim_cipher(material, value_min, value_max, value_text)
+        _insert_sealed_dim(cur, passport_id, scope, dim_key, blob)
         written += 1
     return written
 
@@ -957,20 +946,19 @@ def _upsert_profile_cipher(cur, passport_id, material, dims):
     """有则覆盖密文，无则插入。用于刷新演示长文案。"""
     written = 0
     for scope, dim_key, value_min, value_max, value_text in dims:
-        nonce, cipher = _seal_dim_cipher(material, value_min, value_max, value_text)
+        blob = _seal_dim_cipher(material, value_min, value_max, value_text)
         cur.execute(
             """
             UPDATE `profile_attr`
-            SET `value_min`=0, `value_max`=0, `value_text`='',
-                `value_nonce`=%s, `value_cipher`=%s, `status`=1
+            SET `value_cipher`=%s, `status`=1
             WHERE `passport_id`=%s AND `scope`=%s AND `dim_key`=%s
             """,
-            (nonce, cipher, passport_id, scope, dim_key),
+            (blob, passport_id, scope, dim_key),
         )
         if cur.rowcount:
             written += 1
             continue
-        _insert_sealed_dim(cur, passport_id, scope, dim_key, nonce, cipher)
+        _insert_sealed_dim(cur, passport_id, scope, dim_key, blob)
         written += 1
     return written
 
@@ -1017,15 +1005,15 @@ def _insert_seat(cur, union_by_passport, pepper, activity_id, passport_id, role)
     if not material or not slot:
         raise RuntimeError('无法封存活动座位 activity=%s passport=%s' % (activity_id, passport_id))
     payload = {'activity_id': int(activity_id), 'role': int(role)}
-    nonce, cipher = seal_json(material, payload)
-    if open_json(material, nonce, cipher) != payload:
+    blob = seal_json(material, payload)
+    if open_json(material, blob) != payload:
         raise RuntimeError('座位密文无法按原值解开')
     cur.execute(
         """
-        INSERT INTO `activity_seat` (`passport_id`, `slot_key`, `nonce`, `cipher_text`, `status`)
-        VALUES (%s, %s, %s, %s, 1)
+        INSERT INTO `activity_seat` (`passport_id`, `slot_key`, `cipher_text`, `status`)
+        VALUES (%s, %s, %s, 1)
         """,
-        (passport_id, slot, nonce, cipher),
+        (passport_id, slot, blob),
     )
     return 1
 
@@ -1070,9 +1058,9 @@ def _upsert_login_scene(conn, address_id, boy_id, girl_id, state, boy_result, gi
         cur.execute(
             """
             INSERT INTO `activity` (
-                address_id, start_time, boy_passport_id, girl_passport_id,
+                address_id, start_time,
                 state, boy_meet_result, girl_meet_result, status
-            ) VALUES (%s, %s, 0, 0, %s, %s, %s, 1)
+            ) VALUES (%s, %s, %s, %s, %s, 1)
             """,
             (address_id, _fmt_time(start), state, boy_result, girl_result),
         )
@@ -1105,7 +1093,7 @@ def ensure_match_probe_activities(conn) -> list[int]:
 
 
 def _current_login_passport_id(conn):
-    mock_keys = [union_lookup(_mock_unionid(phone)) for phone in MOCK_PASSPORT_PHONES]
+    mock_keys = [union_fingerprint(_mock_unionid(phone)) for phone in MOCK_PASSPORT_PHONES]
     placeholders = ", ".join(["%s"] * len(mock_keys))
     return _passport_id_by_sql(
         conn,
@@ -1206,7 +1194,6 @@ def reset_and_seed_demo(conn, region_ids):
     seed_profile_attrs(conn)
     seed_activities(conn, passport_ids, address_ids)
     ensure_empty_slot_activities(conn, address_ids)
-    seed_shares(conn, passport_ids)
     ensure_match_probe_activities(conn)
     ensure_login_user_demo(conn)
     _assert_no_plaintext(conn)
@@ -1229,14 +1216,9 @@ def main(reset_demo=False):
 def _assert_no_plaintext(conn):
     with conn.cursor() as cur:
         cur.execute(
-            "SELECT COUNT(*) FROM `activity` WHERE `boy_passport_id`<>0 OR `girl_passport_id`<>0"
-        )
-        plain_seats = cur.fetchone()[0]
-        cur.execute(
             """
             SELECT COUNT(*) FROM `profile_attr`
-            WHERE `value_text`<>'' OR `value_min`<>0 OR `value_max`<>0
-               OR `value_cipher` IS NULL OR OCTET_LENGTH(`value_cipher`)=0
+            WHERE `value_cipher` IS NULL OR OCTET_LENGTH(`value_cipher`)=0
             """
         )
         plain_profiles = cur.fetchone()[0]
@@ -1245,17 +1227,17 @@ def _assert_no_plaintext(conn):
             ('%.%',),
         )
         plain_phones = cur.fetchone()[0]
-    if plain_seats or plain_profiles or plain_phones:
+    if plain_profiles or plain_phones:
         raise RuntimeError(
-            '仍有明文 seats=%s profiles=%s phones=%s' % (plain_seats, plain_profiles, plain_phones)
+            '仍有明文 profiles=%s phones=%s' % (plain_profiles, plain_phones)
         )
-    logger.info("  [核对] 资料、座位、手机号均为密文")
+    logger.info("  [核对] 资料、手机号均为密文")
 
 
 def _print_summary(conn):
     tables = [
         'region', 'address', 'passport',
-        'profile_attr', 'activity', 'activity_seat', 'share',
+        'profile_attr', 'activity', 'activity_seat',
     ]
     logger.info("─── 数据总览 ───────────────────────────────")
     with conn.cursor() as cur:

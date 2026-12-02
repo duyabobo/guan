@@ -3,8 +3,6 @@
 """活动座位的读写。库里不出现护照编号和场次编号的明文对应。"""
 import logging
 
-from sqlalchemy.orm.attributes import set_committed_value
-
 from model.activity_seat import ActivitySeatModel
 from service.identity.runtime_key import material_for, materials_for
 from util.const.identity import PURPOSE_MEET_SEAT
@@ -29,9 +27,6 @@ def take_seat_updates(update_params):
     for field, role in _FIELD_ROLE.items():
         if field in update_params:
             changes[role] = int(update_params.pop(field) or 0)
-    if changes:
-        update_params['boy_passport_id'] = 0
-        update_params['girl_passport_id'] = 0
     return changes
 
 
@@ -83,8 +78,8 @@ def fill_occupants(activities):
     seated, locked = occupants_of([activity.id for activity in rows])
     for activity in rows:
         seats = seated.get(activity.id, {})
-        set_committed_value(activity, 'boy_passport_id', seats.get(SEAT_BOY, 0))
-        set_committed_value(activity, 'girl_passport_id', seats.get(SEAT_GIRL, 0))
+        activity.boy_passport_id = seats.get(SEAT_BOY, 0)
+        activity.girl_passport_id = seats.get(SEAT_GIRL, 0)
         activity.seat_locked = activity.id in locked
 
 
@@ -112,12 +107,11 @@ def _remember(passport_id, slot, activity_id, role):
     if not material:
         logger.error("座位未写入，运行时没有身份密钥 passport=%s activity=%s", passport_id, activity_id)
         return False
-    packed = seal_json_or_none(material, {'activity_id': int(activity_id), 'role': int(role)})
-    if packed is None:
+    blob = seal_json_or_none(material, {'activity_id': int(activity_id), 'role': int(role)})
+    if blob is None:
         logger.error("座位加密失败 passport=%s activity=%s", passport_id, activity_id)
         return False
-    nonce, cipher = packed
-    ActivitySeatModel.save_seat(passport_id, slot, nonce, cipher)
+    ActivitySeatModel.save_seat(passport_id, slot, blob)
     return True
 
 
@@ -142,7 +136,7 @@ def _forget_role(slot, role):
 
 
 def _open_seat(row, material):
-    payload = open_json_or_none(material, row.nonce, row.cipher_text)
+    payload = open_json_or_none(material, row.cipher_text)
     if payload is None:
         if material and row.cipher_text:
             logger.error("座位解密失败 passport=%s", row.passport_id)

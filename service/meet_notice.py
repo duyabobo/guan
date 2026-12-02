@@ -53,11 +53,11 @@ class MeetNoticeService(object):
         if not material:
             logger.info("订阅未记下 passport=%s 没有身份密钥", passport_id)
             return
-        packed = seal_bytes_or_none(material, openid.encode('utf-8'))
-        if packed is None:
+        blob = seal_bytes_or_none(material, openid.encode('utf-8'))
+        if blob is None:
             logger.info("订阅未记下 passport=%s 加密失败", passport_id)
             return
-        SubscribeGrantModel.grant(passport_id, template, packed[0], packed[1])
+        SubscribeGrantModel.grant(passport_id, template, blob)
 
     @staticmethod
     def dispatch(jobs, record_sent):
@@ -133,9 +133,9 @@ def _openids(grants, materials):
     found = {}
     for passport_id, grant in grants.items():
         material = materials.get(passport_id)
-        if not material or not grant.openid_nonce or not grant.openid_cipher:
+        if not material or not grant.openid_cipher:
             continue
-        plain = open_text_or_none(material, grant.openid_nonce, grant.openid_cipher)
+        plain = open_text_or_none(material, grant.openid_cipher)
         if not plain:
             logger.info("订阅 openid 解不开 passport=%s", passport_id)
             continue

@@ -5,22 +5,23 @@ import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
 
-from util.const.identity import AES_KEY_BYTES
+from util.const.identity import AES_KEY_BYTES, AES_NONCE_BYTES, UNION_FP_PREFIX
 from util.sensitive_cipher import (
     decrypt,
     derive_key,
     encrypt,
-    is_sealed_unionid,
+    is_union_fingerprint,
+    open_blob,
     open_json,
     open_json_or_none,
     open_phone,
+    pack_legacy_nonce_cipher,
+    seal_blob,
     seal_json,
     seal_json_or_none,
     seal_phone,
-    seal_unionid,
-    stored_unionid_accepts,
+    union_fingerprint,
     union_lookup,
-    unionid_matches,
 )
 
 
@@ -30,23 +31,21 @@ def test_same_material_same_key():
     assert len(derive_key('union-1')) == AES_KEY_BYTES
 
 
-def test_roundtrip():
+def test_blob_roundtrip():
     plain = b'\x00\x01voice-bytes'
-    nonce, cipher = encrypt('union-id-example', plain)
-    assert decrypt('union-id-example', nonce, cipher) == plain
+    blob = seal_blob('union-id-example', plain)
+    assert open_blob('union-id-example', blob) == plain
 
 
 def test_encrypt_is_not_deterministic():
-    first = encrypt('union', b'same')
-    second = encrypt('union', b'same')
-    assert first != second
+    assert seal_blob('union', b'same') != seal_blob('union', b'same')
 
 
 def test_other_material_cannot_decrypt():
-    nonce, cipher = encrypt('union-a', b'voice')
+    blob = seal_blob('union-a', b'voice')
     failed = False
     try:
-        decrypt('union-b', nonce, cipher)
+        open_blob('union-b', blob)
     except ValueError:
         failed = True
     assert failed
@@ -55,24 +54,23 @@ def test_other_material_cannot_decrypt():
 def test_empty_material_rejected():
     failed = False
     try:
-        encrypt('', b'voice')
+        seal_blob('', b'voice')
     except ValueError:
         failed = True
     assert failed
 
 
-def test_unionid_seal_hides_plaintext_and_roundtrips():
+def test_union_fingerprint_is_deterministic_aes():
     unionid = 'oUnionIdExampleValue'
-    sealed = seal_unionid(unionid)
-    assert is_sealed_unionid(sealed)
-    assert unionid not in sealed
-    assert unionid_matches(unionid, sealed)
-    assert stored_unionid_accepts(sealed, unionid)
-    assert stored_unionid_accepts(unionid, unionid)
-    assert not stored_unionid_accepts(sealed, 'other-union')
+    first = union_fingerprint(unionid)
+    second = union_fingerprint(unionid)
+    assert first == second
+    assert is_union_fingerprint(first)
+    assert first.startswith(UNION_FP_PREFIX)
+    assert unionid not in first
+    assert union_fingerprint('other-union') != first
     assert union_lookup(unionid) == union_lookup(unionid)
-    assert union_lookup(unionid) != union_lookup('other-union')
-    assert unionid not in union_lookup(unionid)
+    assert union_lookup(unionid) != first
 
 
 def test_phone_seal_hides_plaintext_and_roundtrips():
@@ -89,16 +87,28 @@ def test_phone_seal_hides_plaintext_and_roundtrips():
 
 
 def test_json_seal_roundtrip():
-    nonce, cipher = seal_json('union-id', {'value_min': 1996, 'value_text': '北京'})
-    assert open_json('union-id', nonce, cipher)['value_text'] == '北京'
+    blob = seal_json('union-id', {'value_min': 1996, 'value_text': '北京'})
+    assert open_json('union-id', blob)['value_text'] == '北京'
     assert seal_json_or_none('', {'value_text': '北京'}) is None
-    assert open_json_or_none('other', nonce, cipher) is None
+    assert open_json_or_none('other', blob) is None
 
 
 def test_empty_plain_rejected():
     failed = False
     try:
-        encrypt('union', b'')
+        seal_blob('union', b'')
     except ValueError:
         failed = True
     assert failed
+
+
+def test_legacy_encrypt_decrypt_helpers():
+    nonce, cipher = encrypt('union', b'data')
+    assert decrypt('union', nonce, cipher) == b'data'
+
+
+def test_pack_legacy_nonce_cipher_roundtrips_via_open_blob():
+    nonce, cipher = encrypt('union', b'legacy')
+    blob = pack_legacy_nonce_cipher(nonce, cipher)
+    assert len(blob) > AES_NONCE_BYTES
+    assert open_blob('union', blob) == b'legacy'

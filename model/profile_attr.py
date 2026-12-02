@@ -26,11 +26,7 @@ class ProfileAttrModel(BaseModel):
     passport_id = Column(Integer, default=0)
     scope = Column(String(16), default='')  # info / requirement
     dim_key = Column(String(64), default='')
-    value_text = Column(String(512), default='')  # 不再写入明文，保留列只为清空旧数据
-    value_min = Column(Integer, default=0)  # 单值，或区间下限。明文不再使用
-    value_max = Column(Integer, default=0)  # 区间上限。明文不再使用
-    value_nonce = Column(String(32), default='')
-    value_cipher = Column(LargeBinary)
+    value_cipher = Column(LargeBinary)  # nonce||cipher+tag
     status = Column(Integer, default=1)
     update_time = Column(TIMESTAMP, default=func.now(), onupdate=func.now())
     create_time = Column(TIMESTAMP, default=func.now())
@@ -71,8 +67,8 @@ class ProfileAttrModel(BaseModel):
             cls.dim_key.in_(list(sealed.keys())),
         ).all()
         by_key = {row.dim_key: row for row in existing}
-        for dim_key, packed in sealed.items():
-            _apply_sealed(session, by_key.get(dim_key), passport_id, scope, dim_key, packed)
+        for dim_key, blob in sealed.items():
+            _apply_sealed(session, by_key.get(dim_key), passport_id, scope, dim_key, blob)
         session.commit()
         logger.info("profile_attr sealed passport=%s scope=%s dims=%s",
                     passport_id, scope, list(sealed.keys()))
@@ -102,15 +98,9 @@ def _opened_values(rows, materials):
 
 
 def _open_row(row, material):
-    if row.value_cipher:
-        return _open_cipher(row, material)
-    if _legacy_plaintext(row):
-        logger.error("资料仍是明文，拒绝读出 passport=%s dim=%s", row.passport_id, row.dim_key)
-    return None
-
-
-def _open_cipher(row, material):
-    payload = open_json_or_none(material, row.value_nonce, row.value_cipher)
+    if not row.value_cipher:
+        return None
+    payload = open_json_or_none(material, row.value_cipher)
     if payload is None:
         if material:
             logger.error("资料解密失败 passport=%s dim=%s", row.passport_id, row.dim_key)
@@ -127,39 +117,26 @@ def _open_cipher(row, material):
     )
 
 
-def _legacy_plaintext(row):
-    return bool((row.value_text or '').strip() or row.value_min or row.value_max)
-
-
 def _seal_values(material, values_by_key):
     sealed = {}
     for dim_key, value in values_by_key.items():
-        packed = seal_json_or_none(material, value)
-        if packed is None:
+        blob = seal_json_or_none(material, value)
+        if blob is None:
             logger.error("资料加密失败 dim=%s", dim_key)
             return None
-        sealed[dim_key] = packed
+        sealed[dim_key] = blob
     return sealed
 
 
-def _apply_sealed(session, row, passport_id, scope, dim_key, packed):
-    nonce, cipher = packed
+def _apply_sealed(session, row, passport_id, scope, dim_key, blob):
     if row is None:
         session.add(ProfileAttrModel(
             passport_id=passport_id,
             scope=scope,
             dim_key=dim_key,
-            value_min=0,
-            value_max=0,
-            value_text='',
-            value_nonce=nonce,
-            value_cipher=cipher,
+            value_cipher=blob,
             status=match.MODEL_STATUS_YES,
         ))
         return
-    row.value_min = 0
-    row.value_max = 0
-    row.value_text = ''
-    row.value_nonce = nonce
-    row.value_cipher = cipher
+    row.value_cipher = blob
     row.status = match.MODEL_STATUS_YES

@@ -44,8 +44,7 @@ class LoginHandler(BaseHandler):
         if not assertion:
             raise gen.Return(Response(msg=RESP_IDENTITY_INCOMPLETE))
 
-        share_passport_id = self.getIntParameter('sharePassportId', default=0, minimum=0)
-        logged = LoginService().login(assertion, share_passport_id)
+        logged = LoginService().login(assertion)
         if not logged:
             raise gen.Return(Response(msg=RESP_IDENTITY_INCOMPLETE))
         access_token, sign_secret, openid, phone_bound, passport_id = logged

@@ -18,12 +18,11 @@ logger = logging.getLogger(__name__)
 
 
 class SubscribeGrantModel(BaseModel):
-    """一次授权加一次可发送额度。openid 只存密文。"""
+    """一次授权加一次可发送额度。openid 只存密文（nonce||cipher 一列）。"""
     __tablename__ = 'subscribe_grant'
     id = Column(Integer, primary_key=True)
     passport_id = Column(Integer, default=0)
     template_id = Column(String(64), default='')
-    openid_nonce = Column(String(32), default='')
     openid_cipher = Column(LargeBinary)
     remain = Column(Integer, default=0)
     status = Column(Integer, default=1)
@@ -31,7 +30,7 @@ class SubscribeGrantModel(BaseModel):
     create_time = Column(TIMESTAMP, default=func.now())
 
     @classmethod
-    def grant(cls, passport_id, template_id, nonce, cipher_bytes):
+    def grant(cls, passport_id, template_id, cipher_bytes):
         session = getDbSession()
         row = session.query(cls).filter(
             cls.passport_id == passport_id,
@@ -39,7 +38,6 @@ class SubscribeGrantModel(BaseModel):
             cls.status == match.MODEL_STATUS_YES,
         ).first()
         if row:
-            row.openid_nonce = nonce
             row.openid_cipher = cipher_bytes
             if row.remain < SUBSCRIBE_REMAIN_CAP:
                 row.remain = (row.remain or 0) + 1
@@ -51,7 +49,6 @@ class SubscribeGrantModel(BaseModel):
         row = cls(
             passport_id=passport_id,
             template_id=template_id,
-            openid_nonce=nonce,
             openid_cipher=cipher_bytes,
             remain=1,
             status=match.MODEL_STATUS_YES,

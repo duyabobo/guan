@@ -31,7 +31,8 @@ RUNTIME_UNION_TTL_SEC = 90 * 24 * 3600
 RUNTIME_UNION_KEY = 'runtime_union:%s'
 SESSION_KEY_PREFIX = 'accessToken:v2:'
 LOGIN_PATH = '/login'
-UNION_SEAL_PREFIX = 'guan-seal-v1:'
+UNION_FP_PREFIX = 'guan-fp-v1:'
+UNION_LOOKUP_LEGACY_INFO = b'guan-unionid-lookup-v1'
 
 MAX_VOICE_BYTES = 5 * 1024 * 1024
 MAX_VOICE_TEXT_CHARS = 2000  # 文字版提取同样要限长：全文会拼进提示词发给大模型

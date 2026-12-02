@@ -17,14 +17,13 @@ logger = logging.getLogger(__name__)
 
 
 class SensitiveRecordModel(BaseModel):
-    """敏感信息密文。表内没有密钥。"""
+    """敏感信息密文。表内没有密钥；cipher_text 为 nonce||cipher+tag。"""
 
     __tablename__ = 'sensitive_record'
     id = Column(Integer, primary_key=True)
     passport_id = Column(Integer, default=0)
     kind = Column(String(16), default='')
     key_provider = Column(String(32), default='')
-    nonce = Column(String(32), default='')
     cipher_text = Column(MEDIUMBLOB)
     content_type = Column(String(64), default='')
     plain_length = Column(Integer, default=0)
@@ -33,12 +32,11 @@ class SensitiveRecordModel(BaseModel):
     create_time = Column(TIMESTAMP, default=func.now())
 
     @classmethod
-    def add(cls, passport_id, kind, key_provider, nonce, cipher_text, content_type, plain_length):
+    def add(cls, passport_id, kind, key_provider, cipher_text, content_type, plain_length):
         row = cls(
             passport_id=passport_id,
             kind=kind,
             key_provider=key_provider,
-            nonce=nonce,
             cipher_text=cipher_text,
             content_type=content_type,
             plain_length=plain_length,

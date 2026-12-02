@@ -38,7 +38,6 @@ USER_DATA_TABLES = (
     'sensitive_record',
     'activity_change_record',
     'activity_seat',
-    'share',
     'profile_attr',
     'activity',
     'passport',

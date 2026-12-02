@@ -1,6 +1,8 @@
 #! /usr/bin/env python
 # -*- coding: utf-8 -*-
 """注册短信验证码。Redis 只短时保存，日志不记号码和验证码。"""
+import base64
+import binascii
 import logging
 
 from service.identity.runtime_key import material_for
@@ -21,7 +23,7 @@ from service.common.phone_number import (
 from util.const.identity import PURPOSE_PHONE_CODE
 from util.encode import md5_hex
 from util.redis_conn import decode_redis_value, redisConn
-from util.sensitive_cipher import open_text_or_none, pack_token, seal_bytes_or_none, unpack_token
+from util.sensitive_cipher import open_text_or_none, pack_legacy_nonce_cipher, seal_bytes_or_none, unpack_token
 from util.aliyun_sms import send_verify_code, verify_configured
 
 logger = logging.getLogger(__name__)
@@ -88,25 +90,41 @@ def _store_token(passport_id, number, code):
     if not material:
         logger.info("验证码未保存，运行时没有身份密钥 passport=%s", passport_id)
         return False
-    packed = seal_bytes_or_none(material, saved_token(number, code).encode('utf-8'))
-    if packed is None:
+    blob = seal_bytes_or_none(material, saved_token(number, code).encode('utf-8'))
+    if blob is None:
         logger.info("验证码未保存，加密失败 passport=%s", passport_id)
         return False
-    redisConn.set(PHONE_CODE_KEY % passport_id, pack_token(*packed), ex=PHONE_CODE_TTL_SEC)
+    redisConn.set(
+        PHONE_CODE_KEY % passport_id,
+        base64.b64encode(blob).decode('ascii'),
+        ex=PHONE_CODE_TTL_SEC,
+    )
     return True
 
 
 def _load_token(passport_id):
     material = material_for(passport_id, PURPOSE_PHONE_CODE)
     saved = decode_redis_value(redisConn.get(PHONE_CODE_KEY % passport_id))
-    nonce, cipher = unpack_token(saved)
-    if not material or not nonce:
+    if not material or not saved:
         return ''
-    text = open_text_or_none(material, nonce, cipher)
+    blob = _token_blob(saved)
+    if not blob:
+        return ''
+    text = open_text_or_none(material, blob)
     if text is None:
         logger.info("验证码解不开 passport=%s", passport_id)
         return ''
     return text
+
+
+def _token_blob(saved):
+    try:
+        return base64.b64decode(saved, validate=True)
+    except (ValueError, TypeError, binascii.Error):
+        nonce, cipher = unpack_token(saved)
+        if not nonce or not cipher:
+            return b''
+        return pack_legacy_nonce_cipher(nonce, cipher)
 
 
 def _reserve_gap(passport_id, number):

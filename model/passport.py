@@ -16,11 +16,11 @@ logger = logging.getLogger(__name__)
 
 
 class PassportModel(BaseModel):
-    """账号。身份只留编号、手机号密文、unionid 查找值。"""
+    """账号。身份只留编号、手机号密文、unionid 的 AES fingerprint。"""
     __tablename__ = 'passport'
     id = Column(Integer, primary_key=True)
     phone = Column(String(128), default='')  # 用 unionid 材料加密后的手机号
-    unionid = Column(String(64))  # 身份密钥材料的 HMAC，不存明文
+    unionid = Column(String(255))  # AES fingerprint，不存明文
     status = Column(Integer, default=1)
     update_time = Column(TIMESTAMP, default=func.now(), onupdate=func.now())
     create_time = Column(TIMESTAMP, default=func.now())
@@ -48,6 +48,17 @@ class PassportModel(BaseModel):
         getDbSession().flush()
         logger.info("已创建通行证 passport=%s", passport.id)
         return passport
+
+    @classmethod
+    def rewrite_union_key(cls, passport_id, union_key):
+        if not passport_id or not union_key:
+            return False
+        updated = getDbSession().query(cls).filter(
+            cls.id == passport_id,
+            cls.status == match.MODEL_STATUS_YES,
+        ).update({cls.unionid: union_key}, synchronize_session=False)
+        getDbSession().flush()
+        return bool(updated)
 
     @classmethod
     def save_phone(cls, passport_id, sealed):

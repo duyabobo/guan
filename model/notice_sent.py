@@ -8,8 +8,6 @@ from sqlalchemy import String
 from sqlalchemy import TIMESTAMP
 from sqlalchemy import func
 
-from sqlalchemy.sql import or_, and_
-
 from model import BaseModel
 from util.const import match
 from util.ctx import getDbSession
@@ -22,7 +20,6 @@ class NoticeSentModel(BaseModel):
     """到点提醒发出后记一笔，同一场同一人同一场景只发一次。"""
     __tablename__ = 'notice_sent'
     id = Column(Integer, primary_key=True)
-    activity_id = Column(Integer, default=0)  # 不再写入真实场次编号
     slot_key = Column(String(64), default='')
     passport_id = Column(Integer, default=0)
     scene = Column(String(32), default='')
@@ -47,15 +44,18 @@ class NoticeSentModel(BaseModel):
     def sent_keys_for(cls, activity_ids):
         ids = [activity_id for activity_id in activity_ids if activity_id]
         slot_of = activity_slot_map(ids)
-        if not ids:
+        if not slot_of:
             return set()
-        legacy = and_(cls.activity_id.in_(ids), cls.slot_key == '')
-        linked = or_(cls.slot_key.in_(list(slot_of.keys())), legacy) if slot_of else legacy
-        rows = getDbSession().query(cls.activity_id, cls.slot_key, cls.passport_id, cls.scene).filter(
+        rows = getDbSession().query(cls.slot_key, cls.passport_id, cls.scene).filter(
             cls.status == match.MODEL_STATUS_YES,
-            linked,
+            cls.slot_key.in_(list(slot_of.keys())),
         ).all()
-        return {_sent_key(row, slot_of) for row in rows if _sent_key(row, slot_of)}
+        found = set()
+        for row in rows:
+            activity_id = slot_of.get(row.slot_key)
+            if activity_id:
+                found.add((activity_id, row.passport_id, row.scene))
+        return found
 
     @classmethod
     def add_jobs(cls, jobs):
@@ -69,7 +69,6 @@ class NoticeSentModel(BaseModel):
                 logger.error("到点提醒未记，盲索引为空 activity=%s", job.activity_id)
                 continue
             session.add(cls(
-                activity_id=0,
                 slot_key=slot,
                 passport_id=job.passport_id,
                 scene=job.scene,
@@ -78,10 +77,3 @@ class NoticeSentModel(BaseModel):
             kept += 1
         session.flush()
         logger.info("已记到点提醒 count=%s", kept)
-
-
-def _sent_key(row, slot_of):
-    activity_id = slot_of.get(row.slot_key) or (row.activity_id if not row.slot_key else 0)
-    if not activity_id:
-        return None
-    return (activity_id, row.passport_id, row.scene)

@@ -28,7 +28,7 @@ class SensitiveReveal(object):
         if not material:
             logger.error("最终核查缺少密钥 passport=%s record=%s", passport_id, record.id)
             return None
-        plain = open_bytes_or_none(material, record.nonce, record.cipher_text)
+        plain = open_bytes_or_none(material, record.cipher_text)
         if plain is None:
             logger.error("最终核查解密失败 passport=%s record=%s", passport_id, record.id)
             return None

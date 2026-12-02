@@ -13,11 +13,10 @@ logger = logging.getLogger(__name__)
 
 class SealedRecord(object):
 
-    def __init__(self, passport_id, kind, key_provider, nonce, cipher_text, content_type, plain_length):
+    def __init__(self, passport_id, kind, key_provider, cipher_text, content_type, plain_length):
         self.passport_id = passport_id
         self.kind = kind
         self.key_provider = key_provider
-        self.nonce = nonce
         self.cipher_text = cipher_text
         self.content_type = content_type
         self.plain_length = plain_length
@@ -43,13 +42,12 @@ class SensitiveVault(object):
         if not material:
             logger.error("加密时没有身份密钥 passport=%s kind=%s", passport_id, kind)
             return None
-        packed = seal_bytes_or_none(material, plain)
-        if packed is None:
+        blob = seal_bytes_or_none(material, plain)
+        if blob is None:
             logger.error("敏感信息加密失败 passport=%s kind=%s", passport_id, kind)
             return None
-        nonce, cipher_text = packed
         return SealedRecord(
-            passport_id, kind, ACTIVE_KEY_PROVIDER, nonce, cipher_text, content_type, len(plain),
+            passport_id, kind, ACTIVE_KEY_PROVIDER, blob, content_type, len(plain),
         )
 
     def release_read(self):
@@ -62,7 +60,6 @@ class SensitiveVault(object):
             passport_id=sealed.passport_id,
             kind=sealed.kind,
             key_provider=sealed.key_provider,
-            nonce=sealed.nonce,
             cipher_text=sealed.cipher_text,
             content_type=sealed.content_type,
             plain_length=sealed.plain_length,

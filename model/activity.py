@@ -32,8 +32,6 @@ class ActivityModel(BaseModel):
     id = Column(Integer, primary_key=True)  # 自增
     address_id = Column(Integer, default=0)  # 地点id
     start_time = Column(TIMESTAMP, default="1970-01-01")  # 开始时间
-    girl_passport_id = Column(Integer, default=0)  # 女孩passport_id
-    boy_passport_id = Column(Integer, default=0)  # 男孩passport_id
     state = Column(Integer, default=0)  # 活动状态：MODEL_ACTIVITY_STATE
     girl_meet_result = Column(Integer, default=0)  # 活动结果描述文案: MODEL_MEET_RESULT_MAP
     boy_meet_result = Column(Integer, default=0)  # 活动结果描述文案: MODEL_MEET_RESULT_MAP
@@ -314,8 +312,9 @@ def _still_unfinished(activity, passport_id, now, delay_end):
 
 
 def _own_result(activity, passport_id):
-    if passport_id == activity.boy_passport_id:
+    # 席位只在 activity_seat；fill_occupants 填到内存属性。
+    if passport_id == getattr(activity, 'boy_passport_id', 0):
         return activity.boy_meet_result
-    if passport_id == activity.girl_passport_id:
+    if passport_id == getattr(activity, 'girl_passport_id', 0):
         return activity.girl_meet_result
     return None
