@@ -186,7 +186,7 @@ def test_dedup_stores():
     assert store_identity(first.name, first.longitude, first.latitude)[0] == first.name
 
 
-def test_region_key_allows_empty_area():
+def test_resolve_region_id_readonly():
     writer = AddressWriter.__new__(AddressWriter)
     writer.regions = {}
     with_area = Store(
@@ -199,12 +199,29 @@ def test_region_key_allows_empty_area():
     assert writer._region_key(with_area) == ("北京市", "北京市", "海淀区")
     assert writer._region_key(no_area) == ("北京市", "北京市", "")
     assert writer._region_key(no_city) is None
-    assert writer._missing_regions([with_area, no_area, no_area, no_city]) == [
-        ("北京市", "北京市", "海淀区"),
-        ("北京市", "北京市", ""),
-    ]
-    writer.regions[("北京市", "北京市", "")] = 1
-    assert writer._missing_regions([no_area]) == []
+    assert writer._resolve_region_id(with_area) is None
+    assert writer._resolve_region_id(no_area) is None
+    writer.regions[("北京市", "北京市", "海淀区")] = 11
+    writer.regions[("北京市", "北京市", "")] = 10
+    assert writer._resolve_region_id(with_area) == 11
+    assert writer._resolve_region_id(no_area) == 10
+    # 区名对不上时回退到市级空 area 行
+    other_area = Store(
+        "肯德基(朝阳店)", "路", "北京市", "北京市", "朝阳区", 116.4, 39.9, "address/brand/kfc.png",
+    )
+    assert writer._resolve_region_id(other_area) == 10
+
+
+def test_insert_stores_skips_when_region_missing(caplog):
+    writer = AddressWriter.__new__(AddressWriter)
+    writer.regions = {}
+    writer.keys = set()
+    store = Store(
+        "肯德基(五道口店)", "成府路", "北京市", "北京市", "海淀区", 116.34, 39.99, "address/brand/kfc.png",
+    )
+    with caplog.at_level("WARNING"):
+        assert writer.insert_stores([store]) == 0
+    assert "无 region 匹配" in "\n".join(caplog.messages)
 
 
 def test_store_without_district_keeps_empty_area():

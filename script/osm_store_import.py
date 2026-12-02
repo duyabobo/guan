@@ -98,9 +98,6 @@ INSERT_ADDRESS_SQL = """
 INSERT INTO address (name, description, region_id, longitude, latitude, img_obj_name, status)
 VALUES (%s, %s, %s, %s, %s, %s, %s)
 """
-INSERT_REGION_SQL = """
-INSERT INTO region (province, city, area, status) VALUES (%s, %s, %s, %s)
-"""
 
 
 def clip(text, limit):
@@ -458,27 +455,27 @@ class AddressWriter(object):
                 self.keys.add(store_identity(name, longitude, latitude))
 
     def insert_stores(self, stores):
+        """只写 address；region 表只读匹配，永不插入。匹配不到的门店跳过。"""
         fresh = dedup_stores(stores, self.keys)
         if not fresh:
             return 0
-        missing = self._missing_regions(fresh)
-        with self.conn.cursor() as cur:
-            if missing:
-                cur.executemany(
-                    INSERT_REGION_SQL,
-                    [(province, city, area, MODEL_STATUS_YES) for province, city, area in missing],
-                )
-                self._remember_regions(cur, missing)
-            for start in range(0, len(fresh), INSERT_BATCH):
-                batch = fresh[start:start + INSERT_BATCH]
-                cur.executemany(INSERT_ADDRESS_SQL, [self._row(store) for store in batch])
-        self.conn.commit()
+        bound = []
+        skipped = 0
         for store in fresh:
-            self.keys.add(store_identity(store.name, store.longitude, store.latitude))
-        return len(fresh)
+            region_id = self._resolve_region_id(store)
+            if region_id is None:
+                skipped += 1
+                continue
+            bound.append((store, region_id))
+        if skipped:
+            logger.warning(
+                "address 入库因无 region 匹配跳过 count=%s matched=%s",
+                skipped, len(bound),
+            )
+        return self.insert_bound_stores(bound)
 
     def insert_bound_stores(self, bound_stores):
-        """按已有 region_id 写入 address，不再新建 region。bound_stores: [(Store, region_id), ...]。"""
+        """按已有 region_id 写入 address，不改 region 表。bound_stores: [(Store, region_id), ...]。"""
         fresh = []
         seen = set(self.keys)
         for store, region_id in bound_stores:
@@ -503,39 +500,22 @@ class AddressWriter(object):
             self.keys.add(store_identity(store.name, store.longitude, store.latitude))
         return len(fresh)
 
-    def _missing_regions(self, stores):
-        missing = []
-        seen = set()
-        for store in stores:
-            triple = self._region_key(store)
-            if triple is None or triple in self.regions or triple in seen:
-                continue
-            seen.add(triple)
-            missing.append(triple)
-        return missing
+    def _resolve_region_id(self, store):
+        """优先精确匹配省市区；否则回退到同省市且 area 为空的市级行。"""
+        triple = self._region_key(store)
+        if triple is None:
+            return None
+        region_id = self.regions.get(triple)
+        if region_id:
+            return region_id
+        if triple[2]:
+            return self.regions.get((triple[0], triple[1], ""))
+        return None
 
     def _region_key(self, store):
         if not store.province or not store.city:
             return None
         return (store.province, store.city, store.area or "")
-
-    def _row(self, store):
-        return address_values(store, self.regions.get(self._region_key(store), 0))
-
-    def _remember_regions(self, cur, missing):
-        if not missing:
-            return
-        holders = ", ".join(["(%s, %s, %s)"] * len(missing))
-        params = [MODEL_STATUS_YES]
-        for province, city, area in missing:
-            params.extend((province, city, area))
-        cur.execute(
-            "SELECT id, province, city, area FROM region "
-            "WHERE status = %s AND (province, city, area) IN (" + holders + ")",
-            params,
-        )
-        for region_id, province, city, area in cur.fetchall():
-            self.regions.setdefault((province, city, area), region_id)
 
 
 def parse_args(argv):
