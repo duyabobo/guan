@@ -37,7 +37,6 @@ USER_DATA_TABLES = (
     'subscribe_grant',
     'sensitive_record',
     'activity_change_record',
-    'activity_seat',
     'profile_attr',
     'activity',
     'passport',

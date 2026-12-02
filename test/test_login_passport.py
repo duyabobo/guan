@@ -4,7 +4,6 @@
 from service.identity.assertion import IdentityAssertion
 from service.identity.runtime_key import unique_passport_ids
 from service.login import LoginService
-from service.meet_seat import take_seat_updates
 from service.phone_bind import PhoneBindService
 from service import phone_bind
 from util.const.identity import PROVIDER_NATIONAL_NETWORK, PROVIDER_WECHAT, RUNTIME_UNION_KEY
@@ -151,12 +150,3 @@ def test_runtime_seal_helpers_reject_missing_material_and_wrong_key():
     assert seal_bytes_or_none('', b'openid-plain') is None
     assert open_phone_or_none('', 'not-a-seal') is None
 
-
-def test_seat_update_removes_passport_ids_from_activity_params():
-    params = {'state': 1, 'boy_passport_id': 7, 'girl_passport_id': 0}
-    changes = take_seat_updates(params)
-    assert changes
-    assert 'boy_passport_id' not in params
-    assert 'girl_passport_id' not in params
-    assert params['state'] == 1
-    assert 7 in changes.values()

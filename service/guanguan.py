@@ -1,6 +1,7 @@
 #! /usr/bin/env python
 # -*- coding: utf-8 -*-
 import datetime
+import logging
 
 from model.activity import ActivityModel
 from model.address import AddressModel
@@ -10,10 +11,9 @@ from service.common.guan_helper import GuanHelper
 from service.common.meet_outcome import settle_due_meets
 from service.common.profile_match import ProfileMatchService
 from util.const.match import (
-    MODEL_SEX_UNKNOWN_INDEX,
-    MODEL_ACTIVITY_STATE_EMPTY, MODEL_ACTIVITY_STATE_INVITING,
     DEFAULT_ADDRESS_URL,
-    GUANGUAN_LIST_MAX_OFFSET,
+    GUANGUAN_LIST_NEARBY_ADDRESS_LIMIT,
+    GUANGUAN_LIST_OCCUPIED_FETCH_LIMIT,
 )
 from util.const.progress import (
     PROGRESS_NOT_SELECTED,
@@ -24,30 +24,18 @@ from util.const.progress import (
     calc_list_heart_kind,
     guanguan_list_sort_key,
     limit_solid_heart_items,
-    should_include_activity_for_match,
     should_show_guanguan_item,
 )
 from util.time_cost import timecost
 
+logger = logging.getLogger(__name__)
+
 UNKNOWN_NEGATIVE_ONE = -1
-LIST_FETCH_POOL_FACTOR = 5
 
 
-def page_guanguan_items(ranked_items, offset, limit):
-    """按 offset/limit 切一页，并判断是否还有下一页。"""
-    start = max(offset, 0)
-    page = ranked_items[start:start + limit]
-    has_more = len(ranked_items) > start + limit
-    return page, has_more
-
-
-def candidate_pool_limit(page_limit):
-    """
-    分页各页共用同一候选池大小。
-    若随 offset 放大候选池，每页会在不同集合上重排，跨页就会重复、顺序错乱。
-    """
-    need_count = GUANGUAN_LIST_MAX_OFFSET + page_limit + 1
-    return max(need_count * LIST_FETCH_POOL_FACTOR, need_count)
+def empty_page_sql_offset(page_index, limit):
+    """前端空场页码（从 1 起）转成 SQL offset。"""
+    return max(int(page_index) - 1, 0) * limit
 
 
 class GuanguanService(BaseService):
@@ -57,34 +45,7 @@ class GuanguanService(BaseService):
         super(GuanguanService, self).__init__()
 
     def _calcActivityProgress(self, activity):
-        """计算进展状态（委托纯函数）"""
         return calc_activity_progress(self.passportId, activity)
-
-    @timecost
-    def getActivityIdsByLocation(self, longitude, latitude, limit):
-        if limit is None or (not longitude and not latitude):
-            addressIds = []
-        else:
-            addressIds = self.getAddressIds(longitude=round(longitude, 2), latitude=round(latitude, 2), limit=limit * 10)
-        emptyActivityIds = ActivityModel.listActivityIdsByAddressIds(addressIds, MODEL_ACTIVITY_STATE_EMPTY, limit)
-        invitingActivityIds = ActivityModel.listActivityIdsByAddressIds(addressIds, MODEL_ACTIVITY_STATE_INVITING, limit)
-        return set([a.id for a in emptyActivityIds]), set([a.id for a in invitingActivityIds])
-
-    @timecost
-    def getLimitMatchedActivityList(self, matchedActivityIdsSet, locationFreeActivityIdsSet, locationMatchingActivityIdsSet, sex, limit):
-        matchedLocationActivityIdsSet = matchedActivityIdsSet.intersection(locationMatchingActivityIdsSet)
-        if limit is None or len(matchedLocationActivityIdsSet) < limit:
-            sortedActivityIdList = sorted(matchedLocationActivityIdsSet)
-            sortedActivityIdList.extend(sorted(matchedActivityIdsSet - set(sortedActivityIdList)))
-            if sex == MODEL_SEX_UNKNOWN_INDEX:
-                sortedActivityIdList.extend(sorted(
-                    locationFreeActivityIdsSet.union(locationMatchingActivityIdsSet) - set(sortedActivityIdList)
-                ))
-            else:
-                sortedActivityIdList.extend(sorted(locationFreeActivityIdsSet - set(sortedActivityIdList)))
-        else:
-            sortedActivityIdList = sorted(matchedLocationActivityIdsSet)
-        return ActivityModel.listActivity(sortedActivityIdList[:limit], exceptPassportId=self.passportId)
 
     @timecost
     @checkCache("GuanguanService:{longitude}:{latitude}:{limit}")
@@ -104,23 +65,12 @@ class GuanguanService(BaseService):
         return {a.id: a for a in addressList}
 
     @timecost
-    def getCandidateActivities(self, longitude, latitude, limit):
-        """先按地点取出候选，匹配与否在列表组装时用 profile_attr 判断。"""
-        location_free, location_matching = self.getActivityIdsByLocation(longitude, latitude, limit)
-        return self.getLimitMatchedActivityList(
-            set(), location_free, location_matching, MODEL_SEX_UNKNOWN_INDEX, limit
-        )
-
-    @timecost
     def getGuanguanList(self, longitude, latitude, limit, offset=0):
         """
-        列表规则：
-        1. 心形：实心 > 半实心 > 双心 > 心碎 > 单心 > 匹配 > 空闲
-        2. 同级按距离由近到远；相同距离再按开场时间由近到远
-        3. 心碎/实心/半实心/双心永久展示
-        4. 还没约上的：LIST_WINDOW_DAYS 天内、配置最远距离内（默认 100km）、匹配通过，
-           且距开场不少于「每 10km 需 1 小时」（时间不够赶路则不展示）
-        返回 (本页列表, 是否还有下一页)。
+        分页：
+        - offset==0：第一页。全量线索心形（匹配单心 + 自己的双心/实心/心碎/半实心/单心等），
+          按现有优先级排序，不受 pagesize 限制。匹配单心只取 100km 内有人场次再内存过滤。
+        - offset>0：第二页起。只查空场，固定 pagesize；offset 为 empty 页码（从 1 起）。
         """
         if longitude == UNKNOWN_NEGATIVE_ONE or latitude == UNKNOWN_NEGATIVE_ONE:
             return [{
@@ -135,33 +85,70 @@ class GuanguanService(BaseService):
             }], False
 
         now = datetime.datetime.now()
-        pool_limit = candidate_pool_limit(limit)
         settle_due_meets(self.passportId)
+        nearby_ids = self.getAddressIds(
+            longitude=round(longitude, 2),
+            latitude=round(latitude, 2),
+            limit=GUANGUAN_LIST_NEARBY_ADDRESS_LIMIT,
+        )
 
+        if offset <= 0:
+            items, has_more = self._clue_page(longitude, latitude, nearby_ids, now)
+        else:
+            items, has_more = self._empty_page(
+                longitude, latitude, nearby_ids, now, limit,
+                empty_page_sql_offset(offset, limit),
+            )
+        return items, has_more
+
+    def _clue_page(self, longitude, latitude, nearby_ids, now):
         user_activities = ActivityModel.getUserAllActivities(self.passportId)
-        user_activities_with_progress = [(a, self._calcActivityProgress(a)) for a in user_activities]
-        participated_ids = {a.id for a, _ in user_activities_with_progress}
+        user_pairs = [(a, self._calcActivityProgress(a)) for a in user_activities]
+        participated_ids = {a.id for a, _ in user_pairs}
 
-        candidate_activities = self.getCandidateActivities(longitude, latitude, pool_limit)
-        matched_activity_ids = ProfileMatchService.matched_activity_ids(self.passportId, candidate_activities)
-        candidate_with_progress = [
-            (a, PROGRESS_NOT_SELECTED)
-            for a in candidate_activities
-            if a.id not in participated_ids
+        occupied = ActivityModel.list_inviting_occupied_by_addresses(
+            nearby_ids, now, GUANGUAN_LIST_OCCUPIED_FETCH_LIMIT,
+        )
+        occupied = [a for a in occupied if a.id not in participated_ids]
+        matched_ids = ProfileMatchService.matched_activity_ids(self.passportId, occupied)
+        matched_occupied = [
+            (a, PROGRESS_NOT_SELECTED) for a in occupied if a.id in matched_ids
         ]
 
-        all_activities = user_activities_with_progress + candidate_with_progress
-        address_ids = list({a.address_id for a, _ in all_activities})
-        address_map = self.getAddressMapByIds(address_ids)
+        ranked = self._rank_items(
+            user_pairs + matched_occupied, longitude, latitude, now, matched_ids,
+        )
+        logger.info(
+            "列表第一页线索 passport=%s clues=%s nearby_addr=%s",
+            self.passportId, len(ranked), len(nearby_ids),
+        )
+        has_more = self._has_empty_candidates(nearby_ids, now)
+        return self._to_payload(ranked, matched_ids), has_more
 
-        ranked_items = []
-        for activity, progress in all_activities:
-            if not should_include_activity_for_match(
-                progress, activity.id, activity.state, matched_activity_ids, MODEL_ACTIVITY_STATE_EMPTY,
-            ):
-                continue
+    def _empty_page(self, longitude, latitude, nearby_ids, now, limit, empty_offset):
+        rows = ActivityModel.list_empty_by_addresses(
+            nearby_ids, now, limit=limit + 1, offset=empty_offset,
+        )
+        has_more = len(rows) > limit
+        rows = rows[:limit]
+        pairs = [(a, PROGRESS_NOT_SELECTED) for a in rows]
+        ranked = self._rank_items(pairs, longitude, latitude, now, matched_ids=set())
+        logger.info(
+            "列表空场页 passport=%s offset=%s got=%s",
+            self.passportId, empty_offset, len(ranked),
+        )
+        return self._to_payload(ranked, set()), has_more
+
+    def _has_empty_candidates(self, nearby_ids, now):
+        rows = ActivityModel.list_empty_by_addresses(nearby_ids, now, limit=1, offset=0)
+        return bool(rows)
+
+    def _rank_items(self, activity_pairs, longitude, latitude, now, matched_ids):
+        address_map = self.getAddressMapByIds(list({a.address_id for a, _ in activity_pairs}))
+        ranked = []
+        for activity, progress in activity_pairs:
             address = address_map.get(activity.address_id)
-            has_match = calc_list_has_match(progress, activity.state, activity.id in matched_activity_ids)
+            has_match = calc_list_has_match(progress, activity.state, activity.id in matched_ids)
             heart_kind = calc_list_heart_kind(progress, has_match=has_match)
             distance_km = calc_distance_km(
                 latitude, longitude,
@@ -173,20 +160,19 @@ class GuanguanService(BaseService):
                 minutes_until = (activity.start_time - now).total_seconds() / 60.0
             if not should_show_guanguan_item(heart_kind, distance_km, minutes_until):
                 continue
-            ranked_items.append((
+            ranked.append((
                 guanguan_list_sort_key(heart_kind, distance_km, activity.start_time, now),
                 activity,
                 progress,
                 heart_kind,
                 address,
             ))
+        ranked.sort(key=lambda item: item[0])
+        return limit_solid_heart_items(ranked, lambda item: item[3])
 
-        ranked_items.sort(key=lambda item: item[0])
-        ranked_items = limit_solid_heart_items(ranked_items, lambda item: item[3])
-        page_items, has_more = page_guanguan_items(ranked_items, offset, limit)
-
+    def _to_payload(self, ranked_items, matched_ids):
         guanguan_list = []
-        for _, activity, progress, heart_kind, address in page_items:
+        for _, activity, progress, heart_kind, address in ranked_items:
             guanguan_list.append({
                 "id": activity.id,
                 "time": activity.startTimeStr,
@@ -194,10 +180,10 @@ class GuanguanService(BaseService):
                 "progressStatus": progress,
                 "progressDesc": PROGRESS_DESC.get(progress, ""),
                 "heartKind": heart_kind,
-                "hasMatch": calc_list_has_match(progress, activity.state, activity.id in matched_activity_ids),
+                "hasMatch": calc_list_has_match(progress, activity.state, activity.id in matched_ids),
                 "img": GuanHelper.getActivityImg(address, True),
                 "address": address.name if address else "",
                 "longitude": address.longitude if address else 0,
                 "latitude": address.latitude if address else 0,
             })
-        return guanguan_list, has_more
+        return guanguan_list

@@ -32,6 +32,8 @@ class ActivityModel(BaseModel):
     id = Column(Integer, primary_key=True)  # 自增
     address_id = Column(Integer, default=0)  # 地点id
     start_time = Column(TIMESTAMP, default="1970-01-01")  # 开始时间
+    girl_passport_id = Column(Integer, default=0)
+    boy_passport_id = Column(Integer, default=0)
     state = Column(Integer, default=0)  # 活动状态：MODEL_ACTIVITY_STATE
     girl_meet_result = Column(Integer, default=0)  # 活动结果描述文案: MODEL_MEET_RESULT_MAP
     boy_meet_result = Column(Integer, default=0)  # 活动结果描述文案: MODEL_MEET_RESULT_MAP
@@ -80,13 +82,12 @@ class ActivityModel(BaseModel):
     @classmethod
     def list_future_inviting(cls, now, until, limit):
         """还没开始的邀请。窗口和条数由调用方限制，避免一次扫全表。"""
-        rows = getDbSession().query(cls).filter(
+        return getDbSession().query(cls).filter(
             cls.status == match.MODEL_STATUS_YES,
             cls.state == MODEL_ACTIVITY_STATE_INVITING,
             cls.start_time > now,
             cls.start_time <= until,
         ).order_by(cls.start_time.asc()).limit(limit).all()
-        return _fill(rows)
 
     @classmethod
     def list_by_ids(cls, activity_ids):
@@ -118,31 +119,23 @@ class ActivityModel(BaseModel):
                 ),
             ),
         ).order_by(cls.start_time.asc()).limit(limit).all()
-        return _fill(rows)
 
     @classmethod
     def listUnsetSuccess(cls, passport_id):
         """双方都还没表态、且已经约上的活动。时间是否到期由调用方判断。"""
-        activity_ids = _seat_ids(passport_id)
-        if not activity_ids:
-            return []
-        rows = getDbSession().query(cls).filter(
+        return getDbSession().query(cls).filter(
             cls.status == match.MODEL_STATUS_YES,
-            cls.id.in_(activity_ids),
             cls.state == match.MODEL_ACTIVITY_STATE_INVITE_SUCCESS,
             cls.boy_meet_result == 0,
             cls.girl_meet_result == 0,
+            or_(cls.boy_passport_id == passport_id, cls.girl_passport_id == passport_id),
         ).all()
-        return _fill(rows)
 
     @classmethod
     @timecost
     def getConflictActivity(cls, passportId, start_time):
-        activity_ids = _seat_ids(passportId)
-        if not activity_ids:
-            return []
         return getDbSession().query(cls.id).filter(
-            cls.id.in_(activity_ids),
+            or_(cls.boy_passport_id == passportId, cls.girl_passport_id == passportId),
             cls.start_time >= start_time.date(),
             cls.start_time <= start_time.date() + datetime.timedelta(days=1)
         ).all()
@@ -165,28 +158,56 @@ class ActivityModel(BaseModel):
         return query.all()
 
     @classmethod
+    def list_inviting_occupied_by_addresses(cls, address_ids, now, limit):
+        """100km 内候选地址上、未来邀请中且已有人的场次。"""
+        ids = [address_id for address_id in address_ids or [] if address_id]
+        if not ids:
+            return []
+        query = getDbSession().query(cls).filter(
+            cls.status == match.MODEL_STATUS_YES,
+            cls.state == MODEL_ACTIVITY_STATE_INVITING,
+            cls.start_time > now,
+            cls.address_id.in_(ids),
+            or_(cls.boy_passport_id > 0, cls.girl_passport_id > 0),
+        ).order_by(cls.start_time.asc(), cls.id.asc())
+        if limit is not None:
+            query = query.limit(limit)
+        return query.all()
+
+    @classmethod
+    def list_empty_by_addresses(cls, address_ids, now, limit, offset=0):
+        """空场分页：固定 limit/offset。"""
+        ids = [address_id for address_id in address_ids or [] if address_id]
+        if not ids:
+            return []
+        return getDbSession().query(cls).filter(
+            cls.status == match.MODEL_STATUS_YES,
+            cls.state == MODEL_ACTIVITY_STATE_EMPTY,
+            cls.start_time > now,
+            cls.address_id.in_(ids),
+            cls.boy_passport_id == 0,
+            cls.girl_passport_id == 0,
+        ).order_by(cls.start_time.asc(), cls.id.asc()).offset(max(offset, 0)).limit(limit).all()
+
+    @classmethod
     @timecost
     def listActivity(cls, activityIds, exceptPassportId):
         activity_ids = _without_passport(activityIds, exceptPassportId)
         if not activity_ids:
             return []
-        rows = getDbSession().query(cls).filter(
+        return getDbSession().query(cls).filter(
             cls.status == match.MODEL_STATUS_YES,
             cls.id.in_(activity_ids),
             cls.state.in_(MODEL_ACTIVITY_AVALIABLE_STATE_LIST),
             cls.start_time > datetime.datetime.now()
         ).order_by(cls.state.desc(), cls.start_time.asc()).all()
-        return _fill(rows)
 
     @classmethod
     def getById(cls, activityId, status=None):
         whereParams = [cls.id == activityId]
         if status != None:
             whereParams.append(cls.status == status)
-        row = getDbSession().query(cls).filter(*whereParams).first()
-        if row:
-            _fill([row])
-        return row
+        return getDbSession().query(cls).filter(*whereParams).first()
 
     @property
     def startTimeStr(self):
@@ -194,14 +215,8 @@ class ActivityModel(BaseModel):
 
     @classmethod
     def updateById(cls, activityId, *whereParams, **updateParams):
-        from service.meet_seat import apply_seat_changes, take_seat_updates
-        seat_changes = take_seat_updates(updateParams)
         session = getDbSession()
         ret = session.query(cls).filter(cls.id == activityId, *whereParams).update(updateParams)
-        if ret and seat_changes and not apply_seat_changes(activityId, seat_changes):
-            session.rollback()
-            logger.error("活动座位没有写上，活动更新已回滚 activity=%s", activityId)
-            return 0
         session.commit()
         return ret
 
@@ -235,14 +250,12 @@ class ActivityModel(BaseModel):
     @timecost
     def getUserAllActivities(cls, passportId):
         """获取用户参与的所有活动（不限状态），用于列表页全量展示"""
-        activity_ids = _seat_ids(passportId)
-        if not activity_ids:
+        if not passportId:
             return []
-        rows = getDbSession().query(cls).filter(
+        return getDbSession().query(cls).filter(
             cls.status == match.MODEL_STATUS_YES,
-            cls.id.in_(activity_ids),
+            or_(cls.boy_passport_id == passportId, cls.girl_passport_id == passportId),
         ).order_by(cls.state.desc(), cls.start_time.asc()).all()
-        return _fill(rows)
 
     @classmethod
     def getExpireActivityIds(cls):
@@ -265,39 +278,30 @@ class ActivityModel(BaseModel):
     @timecost
     def getUnfinishedActivities(cls, passportId):
         """邀请尚未活动的||尚未表达意向的||意向不合适的一周内"""
-        activity_ids = _seat_ids(passportId)
-        if not activity_ids:
+        if not passportId:
             return []
         now = datetime.datetime.now()
         delay_end = now + datetime.timedelta(days=UNFIX_SHOW_DELAY_DAYS)
         rows = getDbSession().query(cls).filter(
             cls.status == match.MODEL_STATUS_YES,
-            cls.id.in_(activity_ids),
+            or_(cls.boy_passport_id == passportId, cls.girl_passport_id == passportId),
         ).order_by(cls.state.desc(), cls.start_time.asc()).all()
-        kept = [row for row in _fill(rows) if _still_unfinished(row, passportId, now, delay_end)]
-        return kept
-
-
-def _seat_ids(passport_id):
-    from service.meet_seat import activity_ids_of
-    if not passport_id:
-        return []
-    return activity_ids_of(passport_id)
+        return [row for row in rows if _still_unfinished(row, passportId, now, delay_end)]
 
 
 def _without_passport(activity_ids, passport_id):
     ids = [activity_id for activity_id in activity_ids or [] if activity_id]
     if not passport_id:
         return ids
-    mine = set(_seat_ids(passport_id))
+    mine = {
+        row.id for row in getDbSession().query(ActivityModel.id).filter(
+            or_(
+                ActivityModel.boy_passport_id == passport_id,
+                ActivityModel.girl_passport_id == passport_id,
+            )
+        ).all()
+    }
     return [activity_id for activity_id in ids if activity_id not in mine]
-
-
-def _fill(rows):
-    from service.meet_seat import fill_occupants
-    rows = list(rows or [])
-    fill_occupants(rows)
-    return rows
 
 
 def _still_unfinished(activity, passport_id, now, delay_end):
@@ -312,9 +316,8 @@ def _still_unfinished(activity, passport_id, now, delay_end):
 
 
 def _own_result(activity, passport_id):
-    # 席位只在 activity_seat；fill_occupants 填到内存属性。
-    if passport_id == getattr(activity, 'boy_passport_id', 0):
+    if passport_id == activity.boy_passport_id:
         return activity.boy_meet_result
-    if passport_id == getattr(activity, 'girl_passport_id', 0):
+    if passport_id == activity.girl_passport_id:
         return activity.girl_meet_result
     return None

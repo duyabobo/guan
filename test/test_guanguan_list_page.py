@@ -1,49 +1,70 @@
-from service.guanguan import LIST_FETCH_POOL_FACTOR, candidate_pool_limit, page_guanguan_items
-from util.const.match import GUANGUAN_LIST_DEFAULT_LIMIT, GUANGUAN_LIST_MAX_OFFSET
+"""列表分页：第一页全量线索；第二页起固定 pagesize 空场。"""
+from unittest.mock import MagicMock, patch
+
+from service.guanguan import GuanguanService, empty_page_sql_offset
+from util.const.match import GUANGUAN_LIST_DEFAULT_LIMIT
 
 
-def test_candidate_pool_limit_ignores_offset():
-    """各页必须共用同一候选池，否则跨页会在不同集合上重排。"""
-    page_limit = GUANGUAN_LIST_DEFAULT_LIMIT
-    assert candidate_pool_limit(page_limit) == (
-        GUANGUAN_LIST_MAX_OFFSET + page_limit + 1
-    ) * LIST_FETCH_POOL_FACTOR
+def test_empty_page_sql_offset_pages():
+    limit = GUANGUAN_LIST_DEFAULT_LIMIT
+    assert empty_page_sql_offset(1, limit) == 0
+    assert empty_page_sql_offset(2, limit) == limit
+    assert empty_page_sql_offset(3, limit) == 2 * limit
 
 
-def test_page_first_slice_and_has_more():
-    items = list(range(25))
-    page, has_more = page_guanguan_items(items, 0, 20)
-    assert page == list(range(20))
+def test_empty_page_sql_offset_boundary():
+    assert empty_page_sql_offset(0, 20) == 0
+    assert empty_page_sql_offset(-1, 20) == 0
+
+
+def _call_list(service, offset, limit=20):
+    manager = MagicMock()
+    with patch('util.time_cost.getManager', return_value=manager), \
+            patch.object(service, 'getAddressIds', return_value=[1, 2]), \
+            patch('service.guanguan.settle_due_meets'):
+        return service.getGuanguanList(116.3, 39.9, limit=limit, offset=offset)
+
+
+def test_first_page_uses_clue_path():
+    service = GuanguanService(passportId=7)
+    with patch.object(service, '_clue_page', return_value=([{'id': 1}], True)) as clue, \
+            patch.object(service, '_empty_page') as empty:
+        items, has_more = _call_list(service, 0)
+    assert items == [{'id': 1}]
     assert has_more is True
+    clue.assert_called_once()
+    empty.assert_not_called()
 
 
-def test_page_second_slice_is_last():
-    items = list(range(25))
-    page, has_more = page_guanguan_items(items, 20, 20)
-    assert page == list(range(20, 25))
+def test_second_page_uses_empty_path_with_fixed_limit():
+    service = GuanguanService(passportId=7)
+    with patch.object(service, '_clue_page') as clue, \
+            patch.object(service, '_empty_page', return_value=([{'id': 9}], False)) as empty:
+        items, has_more = _call_list(service, 1)
+    assert items == [{'id': 9}]
     assert has_more is False
+    clue.assert_not_called()
+    empty.assert_called_once()
+    assert empty.call_args[0][4] == 20
+    assert empty.call_args[0][5] == 0
 
 
-def test_page_exact_limit_has_no_more():
-    items = list(range(20))
-    page, has_more = page_guanguan_items(items, 0, 20)
-    assert page == items
+def test_third_page_empty_offset_advances_by_pagesize():
+    service = GuanguanService(passportId=7)
+    with patch.object(service, '_empty_page', return_value=([], False)) as empty:
+        _call_list(service, 2)
+    assert empty.call_args[0][5] == 20
+
+
+def test_unknown_location_returns_placeholder_without_more():
+    service = GuanguanService(passportId=7)
+    manager = MagicMock()
+    with patch('util.time_cost.getManager', return_value=manager), \
+            patch.object(service, '_clue_page') as clue, \
+            patch.object(service, '_empty_page') as empty:
+        items, has_more = service.getGuanguanList(-1, -1, limit=20, offset=0)
+    assert len(items) == 1
+    assert items[0]['id'] == -1
     assert has_more is False
-
-
-def test_page_offset_beyond_end():
-    page, has_more = page_guanguan_items(list(range(5)), 20, 20)
-    assert page == []
-    assert has_more is False
-
-
-def test_page_negative_offset_treated_as_zero():
-    page, has_more = page_guanguan_items(list(range(3)), -5, 2)
-    assert page == [0, 1]
-    assert has_more is True
-
-
-def test_page_empty_list():
-    page, has_more = page_guanguan_items([], 0, 20)
-    assert page == []
-    assert has_more is False
+    clue.assert_not_called()
+    empty.assert_not_called()

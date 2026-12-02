@@ -4,29 +4,27 @@ import logging
 
 from sqlalchemy import Column
 from sqlalchemy import Integer
-from sqlalchemy import LargeBinary
 from sqlalchemy import String
 from sqlalchemy import TIMESTAMP
 from sqlalchemy import func
 
 from model import BaseModel
-from service.identity.runtime_key import material_for, materials_for
 from util.const import match
-from util.const.identity import PURPOSE_PROFILE
 from util.ctx import getDbSession
-from util.sensitive_cipher import open_json_or_none, seal_json_or_none
 
 logger = logging.getLogger(__name__)
 
 
 class ProfileAttrModel(BaseModel):
-    """个人资料与个人期望。一个用户、一个范围、一个维度对应一行。"""
+    """个人资料与个人期望。一个用户、一个范围、一个维度对应一行（明文）。"""
     __tablename__ = 'profile_attr'
     id = Column(Integer, primary_key=True)
     passport_id = Column(Integer, default=0)
     scope = Column(String(16), default='')  # info / requirement
     dim_key = Column(String(64), default='')
-    value_cipher = Column(LargeBinary)  # nonce||cipher+tag
+    value_text = Column(String(512), default='')
+    value_min = Column(Integer, default=0)
+    value_max = Column(Integer, default=0)
     status = Column(Integer, default=1)
     update_time = Column(TIMESTAMP, default=func.now(), onupdate=func.now())
     create_time = Column(TIMESTAMP, default=func.now())
@@ -42,101 +40,47 @@ class ProfileAttrModel(BaseModel):
         ids = [passport_id for passport_id in passport_ids if passport_id]
         if not ids:
             return []
-        rows = getDbSession().query(cls).filter(
+        return getDbSession().query(cls).filter(
             cls.passport_id.in_(ids),
             cls.status == match.MODEL_STATUS_YES,
         ).all()
-        return _opened_values(rows, materials_for(ids, PURPOSE_PROFILE))
 
     @classmethod
     def saveScope(cls, passport_id, scope, values_by_key):
         """按维度覆盖写入。先一次查出已有行，再在内存里改，避免循环里查库。"""
         if not passport_id or not values_by_key:
             return True
-        material = material_for(passport_id, PURPOSE_PROFILE)
-        if not material:
-            logger.error("资料未写入，运行时没有身份密钥 passport=%s", passport_id)
-            return False
-        sealed = _seal_values(material, values_by_key)
-        if sealed is None:
-            return False
         session = getDbSession()
         existing = session.query(cls).filter(
             cls.passport_id == passport_id,
             cls.scope == scope,
-            cls.dim_key.in_(list(sealed.keys())),
+            cls.dim_key.in_(list(values_by_key.keys())),
         ).all()
         by_key = {row.dim_key: row for row in existing}
-        for dim_key, blob in sealed.items():
-            _apply_sealed(session, by_key.get(dim_key), passport_id, scope, dim_key, blob)
+        for dim_key, value in values_by_key.items():
+            _apply_plain(session, by_key.get(dim_key), passport_id, scope, dim_key, value)
         session.commit()
-        logger.info("profile_attr sealed passport=%s scope=%s dims=%s",
-                    passport_id, scope, list(sealed.keys()))
+        logger.info("profile_attr saved passport=%s scope=%s dims=%s",
+                    passport_id, scope, list(values_by_key.keys()))
         return True
 
 
-class ProfileValue(object):
-
-    def __init__(self, passport_id, scope, dim_key, value_min, value_max, value_text):
-        self.passport_id = passport_id
-        self.scope = scope
-        self.dim_key = dim_key
-        self.value_min = value_min
-        self.value_max = value_max
-        self.value_text = value_text
-
-
-def _opened_values(rows, materials):
-    session = getDbSession()
-    opened = []
-    for row in rows:
-        value = _open_row(row, materials.get(row.passport_id, ''))
-        if value is not None:
-            opened.append(value)
-        session.expunge(row)
-    return opened
-
-
-def _open_row(row, material):
-    if not row.value_cipher:
-        return None
-    payload = open_json_or_none(material, row.value_cipher)
-    if payload is None:
-        if material:
-            logger.error("资料解密失败 passport=%s dim=%s", row.passport_id, row.dim_key)
-        else:
-            logger.info("资料解不开，运行时没有身份密钥 passport=%s dim=%s", row.passport_id, row.dim_key)
-        return None
-    return ProfileValue(
-        row.passport_id,
-        row.scope,
-        row.dim_key,
-        int(payload.get('value_min') or 0),
-        int(payload.get('value_max') or 0),
-        str(payload.get('value_text') or ''),
-    )
-
-
-def _seal_values(material, values_by_key):
-    sealed = {}
-    for dim_key, value in values_by_key.items():
-        blob = seal_json_or_none(material, value)
-        if blob is None:
-            logger.error("资料加密失败 dim=%s", dim_key)
-            return None
-        sealed[dim_key] = blob
-    return sealed
-
-
-def _apply_sealed(session, row, passport_id, scope, dim_key, blob):
+def _apply_plain(session, row, passport_id, scope, dim_key, value):
+    value_min = int((value or {}).get('value_min') or 0)
+    value_max = int((value or {}).get('value_max') or 0)
+    value_text = str((value or {}).get('value_text') or '')
     if row is None:
         session.add(ProfileAttrModel(
             passport_id=passport_id,
             scope=scope,
             dim_key=dim_key,
-            value_cipher=blob,
+            value_min=value_min,
+            value_max=value_max,
+            value_text=value_text,
             status=match.MODEL_STATUS_YES,
         ))
         return
-    row.value_cipher = blob
+    row.value_min = value_min
+    row.value_max = value_max
+    row.value_text = value_text
     row.status = match.MODEL_STATUS_YES

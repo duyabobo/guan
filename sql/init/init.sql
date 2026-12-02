@@ -33,7 +33,7 @@ CREATE TABLE IF NOT EXISTS `address` (
     KEY `idx_lng_lat` (`longitude`, `latitude`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='活动地点';
 
--- ── passport：账号。unionid 列为 AES fingerprint；手机号为 pack_token 密文 ─
+-- ── passport：账号。unionid 为 AES fingerprint；手机号为 pack_token 密文 ───
 CREATE TABLE IF NOT EXISTS `passport` (
     `id`          BIGINT UNSIGNED NOT NULL AUTO_INCREMENT COMMENT '通行证编号',
     `phone`       VARCHAR(128)    NOT NULL DEFAULT '' COMMENT '手机号密文；空表示未绑定',
@@ -45,11 +45,13 @@ CREATE TABLE IF NOT EXISTS `passport` (
     UNIQUE KEY `uk_unionid` (`unionid`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='账号';
 
--- ── activity：活动场次。席位护照编号只在 activity_seat 密文里 ────────────
+-- ── activity：活动场次（席位明文）──────────────────────────────────────────
 CREATE TABLE IF NOT EXISTS `activity` (
     `id`               BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
     `address_id`       BIGINT UNSIGNED NOT NULL DEFAULT 0,
     `start_time`       DATETIME        NOT NULL DEFAULT '1970-01-01 00:00:00' COMMENT '活动时间',
+    `girl_passport_id` BIGINT UNSIGNED NOT NULL DEFAULT 0,
+    `boy_passport_id`  BIGINT UNSIGNED NOT NULL DEFAULT 0,
     `state`            TINYINT UNSIGNED NOT NULL DEFAULT 0 COMMENT '状态: 0空闲 1邀请中 100已成功',
     `girl_meet_result` TINYINT UNSIGNED NOT NULL DEFAULT 0 COMMENT '女方活动结果: 0未知 1合适 100不合适',
     `boy_meet_result`  TINYINT UNSIGNED NOT NULL DEFAULT 0,
@@ -58,7 +60,9 @@ CREATE TABLE IF NOT EXISTS `activity` (
     `update_time`      DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     PRIMARY KEY (`id`),
     KEY `idx_state_start` (`state`, `start_time`),
-    KEY `idx_addr_state_start` (`address_id`, `state`, `start_time`)
+    KEY `idx_addr_state_start` (`address_id`, `state`, `start_time`),
+    KEY `idx_boy_state_start` (`boy_passport_id`, `state`, `start_time`),
+    KEY `idx_girl_state_start` (`girl_passport_id`, `state`, `start_time`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='活动场次';
 
 -- ── activity_change_record：活动流水 ────────────────────────────────────────
@@ -73,21 +77,23 @@ CREATE TABLE IF NOT EXISTS `activity_change_record` (
     PRIMARY KEY (`id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='活动流水记录';
 
--- ── profile_attr：个人资料与期望，一个维度一行 ─────────────────────────────
+-- ── profile_attr：个人资料与期望（明文）────────────────────────────────────
 CREATE TABLE IF NOT EXISTS `profile_attr` (
-    `id`           BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
-    `passport_id`  BIGINT UNSIGNED NOT NULL DEFAULT 0,
-    `scope`        VARCHAR(16)     NOT NULL DEFAULT '' COMMENT 'info 个人信息 / requirement 个人期望',
-    `dim_key`      VARCHAR(64)     NOT NULL DEFAULT '' COMMENT '维度键，对应代码里的 ACTIVE_DIMS',
-    `value_cipher` BLOB            NULL COMMENT 'nonce||cipher+tag',
-    `status`       TINYINT UNSIGNED NOT NULL DEFAULT 1,
-    `create_time`  DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    `update_time`  DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    `id`          BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    `passport_id` BIGINT UNSIGNED NOT NULL DEFAULT 0,
+    `scope`       VARCHAR(16)     NOT NULL DEFAULT '' COMMENT 'info / requirement',
+    `dim_key`     VARCHAR(64)     NOT NULL DEFAULT '' COMMENT '维度键',
+    `value_text`  VARCHAR(512)    NOT NULL DEFAULT '' COMMENT '文本值',
+    `value_min`   INT             NOT NULL DEFAULT 0 COMMENT '单值或区间下限',
+    `value_max`   INT             NOT NULL DEFAULT 0 COMMENT '区间上限',
+    `status`      TINYINT UNSIGNED NOT NULL DEFAULT 1,
+    `create_time` DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    `update_time` DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     PRIMARY KEY (`id`),
     UNIQUE KEY `uk_passport_scope_dim` (`passport_id`, `scope`, `dim_key`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='个人资料与期望，一个维度一行';
 
--- ── sensitive_record：敏感信息密文。手机号在 passport.phone，不进这张表 ──
+-- ── sensitive_record：敏感信息密文（语音等）。手机号在 passport.phone ─────
 CREATE TABLE IF NOT EXISTS `sensitive_record` (
     `id`            BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
     `passport_id`   BIGINT UNSIGNED NOT NULL DEFAULT 0,
@@ -129,17 +135,3 @@ CREATE TABLE IF NOT EXISTS `notice_sent` (
     PRIMARY KEY (`id`),
     UNIQUE KEY `uk_slot_passport_scene` (`slot_key`, `passport_id`, `scene`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='已发出的到点提醒';
-
--- ── activity_seat：谁坐在哪一场。场次编号只在密文里 ─────────────────────────
-CREATE TABLE IF NOT EXISTS `activity_seat` (
-    `id`          BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
-    `passport_id` BIGINT UNSIGNED NOT NULL DEFAULT 0,
-    `slot_key`    CHAR(64)        NOT NULL DEFAULT '' COMMENT '场次盲索引',
-    `cipher_text` VARBINARY(512)  NOT NULL COMMENT 'nonce||cipher+tag',
-    `status`      TINYINT UNSIGNED NOT NULL DEFAULT 1,
-    `create_time` DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    `update_time` DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-    PRIMARY KEY (`id`),
-    UNIQUE KEY `uk_passport_slot` (`passport_id`, `slot_key`),
-    KEY `idx_slot` (`slot_key`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='活动座位。场次在密文里';

@@ -5,12 +5,12 @@
 
 用法:
   python scripts/init_db.py                             # 只建表、跑迁移、补地点，不动用户数据
-  python scripts/init_db.py --reset-demo                # 仅限开发库：清空用户与活动数据，按密文重写演示数据
+  python scripts/init_db.py --reset-demo                # 仅限开发库：清空用户与活动数据，重写演示数据
   python scripts/clear_user_data.py                     # 只清空账号、资料、活动和登录态，不重写演示数据
-  python scripts/init_db.py --current-user              # 只给当前真实账号补密文资料和活动
+  python scripts/init_db.py --current-user              # 只给当前真实账号补资料和活动
   docker-compose exec app python scripts/init_db.py    # 容器内
 
---reset-demo 会清掉登录态，再 TRUNCATE 账号、资料、活动、座位等表，SERVER_ENV=online 时拒绝执行。
+--reset-demo 会清掉登录态，再 TRUNCATE 账号、资料、活动等表，SERVER_ENV=online 时拒绝执行。
 """
 import argparse
 import datetime
@@ -33,11 +33,8 @@ from util.const.match import (
     MODEL_EDUCATION_211_INDEX,
     MODEL_EDUCATION_985_INDEX,
     MODEL_EDUCATION_FIRST_TIER_INDEX,
-    MODEL_SEX_FEMALE_INDEX,
-    MODEL_SEX_MALE_INDEX,
 )
-from util.sensitive_cipher import open_json, seal_json, union_fingerprint
-from util.slot_blind import activity_slot_key
+from util.sensitive_cipher import union_fingerprint
 
 logging.basicConfig(
     level=logging.INFO,
@@ -395,8 +392,6 @@ def ensure_addresses(conn, region_ids: list[int]) -> list[int]:
     return ordered_ids
 
 
-SEAT_BOY = MODEL_SEX_MALE_INDEX
-SEAT_GIRL = MODEL_SEX_FEMALE_INDEX
 MOCK_UNION_PREFIX = 'mock-union-'
 
 # 伪造账号。前三个保持原手机号，后面几个专门用来测匹配过滤。
@@ -508,13 +503,6 @@ MOCK_PROFILE_BY_PHONE = {
 }
 
 
-def _wx_pepper():
-    secret = os.environ.get('WX_SECRET', '')
-    if not secret:
-        raise RuntimeError('WX_SECRET 为空，无法计算活动盲索引')
-    return secret
-
-
 def _mock_unionid(phone):
     return MOCK_UNION_PREFIX + phone
 
@@ -586,7 +574,6 @@ def ensure_mock_passports(conn):
 def seed_profile_attrs(conn):
     """mock 资料：默认补缺；OVERWRITE_MOCK_PROFILE_PHONES 覆盖写入长文案。"""
     id_by_phone = _passport_id_by_phones(conn, list(MOCK_PROFILE_BY_PHONE))
-    union_by_passport = _mock_union_by_passport(conn)
     missing_specs = []
     for phone, profile in MOCK_PROFILE_BY_PHONE.items():
         passport_id = id_by_phone.get(phone)
@@ -595,7 +582,7 @@ def seed_profile_attrs(conn):
             continue
         dims = _expand_profile(profile)
         if phone in OVERWRITE_MOCK_PROFILE_PHONES:
-            _overwrite_one_profile(conn, passport_id, union_by_passport.get(passport_id), dims)
+            _overwrite_one_profile(conn, passport_id, dims)
             continue
         missing_specs.append((passport_id, dims))
     _insert_missing_profiles(conn, missing_specs)
@@ -606,7 +593,7 @@ def _fmt_time(dt: datetime.datetime) -> str:
 
 
 def seed_activities(conn, passport_ids: list[int], address_ids: list[int]) -> list[int]:
-    """首页演示：两周内场次 + 双心/实心/心碎常驻场景。席位只写密文。"""
+    """首页演示：两周内场次 + 双心/实心/心碎常驻场景。席位写在 activity 明文列。"""
     if not address_ids:
         logger.warning("  [跳过] activity seed：无可用 address_id")
         return []
@@ -689,10 +676,7 @@ def seed_activities(conn, passport_ids: list[int], address_ids: list[int]) -> li
             'state': 0, 'boy_meet_result': 0, 'girl_meet_result': 0, 'status': 1,
         },
     ]
-    occupants = [(row.pop('boy_passport_id'), row.pop('girl_passport_id')) for row in rows]
-    activity_ids = _insert_if_empty(conn, 'activity', rows)
-    _seal_meeting_seats(conn, list(zip(activity_ids, occupants)))
-    return activity_ids
+    return _insert_if_empty(conn, 'activity', rows)
 
 
 def _address_id_by_name(conn, name: str) -> int | None:
@@ -893,84 +877,66 @@ def _existing_profile_keys(conn, passport_id):
 
 
 def _insert_missing_profiles(conn, specs):
-    """按演示 unionid 写入资料密文。已有维度不覆盖，明文列保持空。"""
+    """写入资料明文。已有维度不覆盖。"""
     specs = list(specs or [])
-    union_by_passport = _mock_union_by_passport(conn)
     existing_by_passport = _existing_profile_keys_for(
         conn, [passport_id for passport_id, _ in specs],
     )
     written = 0
     with conn.cursor() as cur:
         for passport_id, dims in specs:
-            material = union_by_passport.get(passport_id)
-            if not material:
-                logger.error("没有演示身份密钥，跳过资料 passport=%s", passport_id)
-                continue
             missing = _dims_not_in(dims, existing_by_passport.get(passport_id))
             if not missing:
                 continue
-            written += _write_profile_cipher(cur, passport_id, material, missing)
+            written += _write_profile_plain(cur, passport_id, missing)
     conn.commit()
-    logger.info("  [写入] profile_attr 密文 %d 行", written)
+    logger.info("  [写入] profile_attr 明文 %d 行", written)
 
 
-def _seal_dim_cipher(material, value_min, value_max, value_text):
-    payload = {'value_min': value_min, 'value_max': value_max, 'value_text': value_text}
-    blob = seal_json(material, payload)
-    if open_json(material, blob) != payload:
-        raise RuntimeError('资料密文无法按原值解开')
-    return blob
-
-
-def _insert_sealed_dim(cur, passport_id, scope, dim_key, blob):
+def _insert_plain_dim(cur, passport_id, scope, dim_key, value_min, value_max, value_text):
     cur.execute(
         """
         INSERT INTO `profile_attr` (
-            `passport_id`, `scope`, `dim_key`, `value_cipher`, `status`
-        ) VALUES (%s, %s, %s, %s, 1)
+            `passport_id`, `scope`, `dim_key`, `value_text`, `value_min`, `value_max`, `status`
+        ) VALUES (%s, %s, %s, %s, %s, %s, 1)
         """,
-        (passport_id, scope, dim_key, blob),
+        (passport_id, scope, dim_key, value_text, value_min, value_max),
     )
 
 
-def _write_profile_cipher(cur, passport_id, material, dims):
+def _write_profile_plain(cur, passport_id, dims):
     written = 0
     for scope, dim_key, value_min, value_max, value_text in dims:
-        blob = _seal_dim_cipher(material, value_min, value_max, value_text)
-        _insert_sealed_dim(cur, passport_id, scope, dim_key, blob)
+        _insert_plain_dim(cur, passport_id, scope, dim_key, value_min, value_max, value_text)
         written += 1
     return written
 
 
-def _upsert_profile_cipher(cur, passport_id, material, dims):
-    """有则覆盖密文，无则插入。用于刷新演示长文案。"""
+def _upsert_profile_plain(cur, passport_id, dims):
+    """有则覆盖明文，无则插入。用于刷新演示长文案。"""
     written = 0
     for scope, dim_key, value_min, value_max, value_text in dims:
-        blob = _seal_dim_cipher(material, value_min, value_max, value_text)
         cur.execute(
             """
             UPDATE `profile_attr`
-            SET `value_cipher`=%s, `status`=1
+            SET `value_text`=%s, `value_min`=%s, `value_max`=%s, `status`=1
             WHERE `passport_id`=%s AND `scope`=%s AND `dim_key`=%s
             """,
-            (blob, passport_id, scope, dim_key),
+            (value_text, value_min, value_max, passport_id, scope, dim_key),
         )
         if cur.rowcount:
             written += 1
             continue
-        _insert_sealed_dim(cur, passport_id, scope, dim_key, blob)
+        _insert_plain_dim(cur, passport_id, scope, dim_key, value_min, value_max, value_text)
         written += 1
     return written
 
 
-def _overwrite_one_profile(conn, passport_id, material, dims):
-    if not material:
-        logger.error("没有演示身份密钥，跳过覆盖资料 passport=%s", passport_id)
-        return
+def _overwrite_one_profile(conn, passport_id, dims):
     with conn.cursor() as cur:
-        written = _upsert_profile_cipher(cur, passport_id, material, dims)
+        written = _upsert_profile_plain(cur, passport_id, dims)
     conn.commit()
-    logger.info("  [覆盖] profile_attr 密文 passport=%s rows=%s", passport_id, written)
+    logger.info("  [覆盖] profile_attr 明文 passport=%s rows=%s", passport_id, written)
 
 
 def _require_empty(conn, table):
@@ -979,43 +945,6 @@ def _require_empty(conn, table):
         count = cur.fetchone()[0]
     if count:
         raise RuntimeError('%s 仍有 %s 条，拒绝在旧数据上补写' % (table, count))
-
-
-def _seal_meeting_seats(conn, seated, extra_unions=None):
-    """活动表上的护照编号保持 0，座位写进 activity_seat 密文。"""
-    union_by_passport = _mock_union_by_passport(conn)
-    if extra_unions:
-        union_by_passport.update(extra_unions)
-    pepper = _wx_pepper()
-    written = 0
-    with conn.cursor() as cur:
-        for activity_id, occupants in seated:
-            boy_id, girl_id = occupants
-            written += _insert_seat(cur, union_by_passport, pepper, activity_id, boy_id, SEAT_BOY)
-            written += _insert_seat(cur, union_by_passport, pepper, activity_id, girl_id, SEAT_GIRL)
-    conn.commit()
-    logger.info("  [写入] activity_seat 密文 %d 个", written)
-
-
-def _insert_seat(cur, union_by_passport, pepper, activity_id, passport_id, role):
-    if not passport_id:
-        return 0
-    material = union_by_passport.get(passport_id)
-    slot = activity_slot_key(activity_id, pepper)
-    if not material or not slot:
-        raise RuntimeError('无法封存活动座位 activity=%s passport=%s' % (activity_id, passport_id))
-    payload = {'activity_id': int(activity_id), 'role': int(role)}
-    blob = seal_json(material, payload)
-    if open_json(material, blob) != payload:
-        raise RuntimeError('座位密文无法按原值解开')
-    cur.execute(
-        """
-        INSERT INTO `activity_seat` (`passport_id`, `slot_key`, `cipher_text`, `status`)
-        VALUES (%s, %s, %s, 1)
-        """,
-        (passport_id, slot, blob),
-    )
-    return 1
 
 
 def _login_user_profile():
@@ -1043,30 +972,29 @@ def _login_user_profile():
     }
 
 
-def _fill_login_user_profile(conn, passport_id, material):
+def _fill_login_user_profile(conn, passport_id, material=None):
     """补缺并覆盖长文案演示维度，方便本地反复看折行效果。"""
     dims = _expand_profile(_login_user_profile())
-    with conn.cursor() as cur:
-        written = _upsert_profile_cipher(cur, passport_id, material, dims)
-    conn.commit()
-    logger.info("  [写入] 登录用户资料密文 passport=%s rows=%s", passport_id, written)
+    _overwrite_one_profile(conn, passport_id, dims)
+    logger.info("  [写入] 登录用户资料明文 passport=%s", passport_id)
 
 
 def _upsert_login_scene(conn, address_id, boy_id, girl_id, state, boy_result, girl_result, start, extra_unions=None):
-    """新建一场。席位只进密文，活动表上的护照编号保持 0。"""
+    """新建一场，席位直接写 activity 明文列。"""
     with conn.cursor() as cur:
         cur.execute(
             """
             INSERT INTO `activity` (
-                address_id, start_time,
+                address_id, start_time, boy_passport_id, girl_passport_id,
                 state, boy_meet_result, girl_meet_result, status
-            ) VALUES (%s, %s, %s, %s, %s, 1)
+            ) VALUES (%s, %s, %s, %s, %s, %s, %s, 1)
             """,
-            (address_id, _fmt_time(start), state, boy_result, girl_result),
+            (
+                address_id, _fmt_time(start), boy_id or 0, girl_id or 0,
+                state, boy_result, girl_result,
+            ),
         )
-        activity_id = cur.lastrowid
-    _seal_meeting_seats(conn, [(activity_id, (boy_id, girl_id))], extra_unions)
-    return activity_id
+        return cur.lastrowid
 
 
 def ensure_match_probe_activities(conn) -> list[int]:
@@ -1105,21 +1033,16 @@ def _current_login_passport_id(conn):
 
 
 def ensure_login_user_demo(conn) -> list[int]:
-    """给最近一个真实登录用户补资料，并挂上各状态活动。座位用他的运行时密钥加密。"""
+    """给最近一个真实登录用户补明文资料，并挂上各状态活动。"""
     passport_id = _current_login_passport_id(conn)
     if not passport_id:
         logger.info("  [跳过] 还没有真实登录用户")
-        return []
-    material = _runtime_union(passport_id)
-    if not material:
-        logger.error("真实用户没有运行时身份密钥，无法伪造资料和座位 passport=%s", passport_id)
         return []
     opposite_id = _passport_id_by_phones(conn, [OPPOSITE_PHONE]).get(OPPOSITE_PHONE)
     if not opposite_id:
         logger.error("缺少对方演示账号，无法挂活动")
         return []
-    _fill_login_user_profile(conn, passport_id, material)
-    extra_unions = {passport_id: material}
+    _fill_login_user_profile(conn, passport_id)
 
     now = datetime.datetime.now()
     activity_ids = []
@@ -1133,7 +1056,6 @@ def ensure_login_user_demo(conn) -> list[int]:
         activity_id = _upsert_login_scene(
             conn, address_id, boy_id, girl_id, state, boy_result, girl_result,
             now + datetime.timedelta(minutes=minutes),
-            extra_unions,
         )
         if activity_id:
             activity_ids.append(activity_id)
@@ -1158,7 +1080,7 @@ def seed_current_user(conn):
     activity_ids = ensure_login_user_demo(conn)
     if not activity_ids:
         raise RuntimeError('当前账号的演示活动没有写上')
-    _assert_no_plaintext(conn)
+    _assert_demo_ok(conn)
 
 
 # ── 主流程 ─────────────────────────────────────────────────────────────────────
@@ -1184,8 +1106,8 @@ def prepare_schema_and_places(conn):
 
 
 def reset_and_seed_demo(conn, region_ids):
-    """清空用户与活动数据，按密文重写演示数据。只在开发库上使用。"""
-    logger.info("=== Step 2: 清空旧用户数据并按密文重写 ===")
+    """清空用户与活动数据，按明文资料/席位重写演示数据。只在开发库上使用。"""
+    logger.info("=== Step 2: 清空旧用户数据并重写演示数据 ===")
     wipe_user_state(conn, _redis_client())
     address_ids = ensure_addresses(conn, region_ids)
     passport_ids = seed_passports(conn)
@@ -1196,7 +1118,7 @@ def reset_and_seed_demo(conn, region_ids):
     ensure_empty_slot_activities(conn, address_ids)
     ensure_match_probe_activities(conn)
     ensure_login_user_demo(conn)
-    _assert_no_plaintext(conn)
+    _assert_demo_ok(conn)
 
 
 def main(reset_demo=False):
@@ -1213,31 +1135,31 @@ def main(reset_demo=False):
         conn.close()
 
 
-def _assert_no_plaintext(conn):
+def _assert_demo_ok(conn):
     with conn.cursor() as cur:
         cur.execute(
             """
             SELECT COUNT(*) FROM `profile_attr`
-            WHERE `value_cipher` IS NULL OR OCTET_LENGTH(`value_cipher`)=0
+            WHERE `status`=1 AND `value_text`='' AND `value_min`=0 AND `value_max`=0
             """
         )
-        plain_profiles = cur.fetchone()[0]
+        empty_profiles = cur.fetchone()[0]
         cur.execute(
-            "SELECT COUNT(*) FROM `passport` WHERE `phone`<>'' AND `phone` NOT LIKE %s",
-            ('%.%',),
+            "SELECT COUNT(*) FROM information_schema.tables "
+            "WHERE table_schema = DATABASE() AND table_name='activity_seat'"
         )
-        plain_phones = cur.fetchone()[0]
-    if plain_profiles or plain_phones:
-        raise RuntimeError(
-            '仍有明文 profiles=%s phones=%s' % (plain_profiles, plain_phones)
-        )
-    logger.info("  [核对] 资料、手机号均为密文")
+        seat_table = cur.fetchone()[0]
+    if empty_profiles:
+        raise RuntimeError('存在空资料行 empty_profiles=%s' % empty_profiles)
+    if seat_table:
+        raise RuntimeError('仍存在废表 activity_seat，请跑迁移/legacy_seal')
+    logger.info("  [核对] 资料明文就绪，activity_seat 已移除")
 
 
 def _print_summary(conn):
     tables = [
         'region', 'address', 'passport',
-        'profile_attr', 'activity', 'activity_seat',
+        'profile_attr', 'activity',
     ]
     logger.info("─── 数据总览 ───────────────────────────────")
     with conn.cursor() as cur:
