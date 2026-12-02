@@ -44,7 +44,34 @@ def test_build_sync_plan_insert_reactivate_deactivate():
     assert plan.to_insert == [("浙江省", "杭州市", "西湖区")]
     assert plan.to_reactivate == [2]
     assert plan.to_deactivate == [3]
+    assert plan.to_purge == []
     assert plan.unchanged == 1
+
+
+def test_build_sync_plan_purge_extra_hard_deletes():
+    existing = [
+        (1, "北京市", "北京市", "海淀区", MODEL_STATUS_YES),
+        (3, "山东省", "济南市", "", MODEL_STATUS_YES),
+        (4, "OSM脏数据", "某市", "", MODEL_STATUS_NO),
+    ]
+    official = [("北京市", "北京市", "海淀区")]
+    plan = build_sync_plan(existing, official, purge_extra=True)
+    assert plan.to_purge == [3, 4]
+    assert plan.to_deactivate == []
+    assert plan.unchanged == 1
+
+
+def test_build_sync_plan_purge_wins_over_deactivate():
+    existing = [
+        (3, "山东省", "济南市", "", MODEL_STATUS_YES),
+        (4, "旧数据", "某市", "", MODEL_STATUS_NO),
+    ]
+    official = [("北京市", "北京市", "海淀区")]
+    plan = build_sync_plan(
+        existing, official, deactivate_extra=True, purge_extra=True,
+    )
+    assert plan.to_purge == [3, 4]
+    assert plan.to_deactivate == []
 
 
 def test_build_sync_plan_without_deactivate_keeps_extra():
@@ -52,6 +79,7 @@ def test_build_sync_plan_without_deactivate_keeps_extra():
     official = [("浙江省", "杭州市", "西湖区")]
     plan = build_sync_plan(existing, official, deactivate_extra=False)
     assert plan.to_deactivate == []
+    assert plan.to_purge == []
     assert plan.to_insert == [("浙江省", "杭州市", "西湖区")]
 
 
@@ -72,3 +100,36 @@ def test_load_pca_file(tmp_path):
         encoding="utf-8",
     )
     assert load_pca_file(str(path)) == [("天津市", "天津市", "和平区")]
+
+
+def test_reset_and_import_dry_run_counts_without_write():
+    from script.region_import import db as region_db
+
+    class _Cursor(object):
+        def execute(self, sql, args=None):
+            return None
+
+        def fetchone(self):
+            return (12,)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, tb):
+            return False
+
+    class _Conn(object):
+        def cursor(self):
+            return _Cursor()
+
+        def commit(self):
+            raise AssertionError("dry-run must not commit")
+
+    result = region_db.reset_and_import(
+        _Conn(),
+        [("北京市", "北京市", "海淀区"), ("浙江省", "杭州市", "西湖区")],
+        dry_run=True,
+    )
+    assert result["inserted"] == 2
+    assert result["purged"] == 12
+    assert result["unchanged"] == 0

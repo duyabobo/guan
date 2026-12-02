@@ -5,14 +5,16 @@
 数据源：国家统计局公开区划整理版（pca.json）。
 - 只写入区县级三元组 (province, city, area)，不自动造「空 area」市级行
 - 直辖市源数据里的「市辖区/县」会规范成与省同名的市名（如 北京市/北京市/海淀区）
-- 默认只增补/重新启用官方行；加 --deactivate-extra 会把不在官方名单里的有效行 status 置 0
-- 不会改 address；旧 address.region_id 仍指向原 id
+- 默认只增补/重新启用官方行
+- --deactivate-extra：非官方有效行 status=0
+- --purge-extra：非官方行硬删除（含已停用旧数据），并把 address.region_id 清 0
+- --reset：清空整表（id 从 1 重排）后全量导入；address.region_id 全部清 0
 
 用法（在 guan 目录）:
   python -m script.region_import --download --dry-run
   python -m script.region_import --download
-  python -m script.region_import --download --deactivate-extra
-  python -m script.region_import --pca /path/to/china_pca.json
+  python -m script.region_import --download --purge-extra
+  python -m script.region_import --download --reset
 """
 import argparse
 import logging
@@ -24,7 +26,12 @@ if PROJECT_ROOT not in sys.path:
     sys.path.insert(0, PROJECT_ROOT)
 
 from script.region_import.constants import DEFAULT_PCA_PATH, PCA_DOWNLOAD_URL
-from script.region_import.db import connect_mysql, load_env_file, sync_official_regions
+from script.region_import.db import (
+    connect_mysql,
+    load_env_file,
+    reset_and_import,
+    sync_official_regions,
+)
 from script.region_import.pca import load_pca_file, resolve_pca_path
 
 logger = logging.getLogger("region_import")
@@ -39,10 +46,21 @@ def build_parser():
         default=PCA_DOWNLOAD_URL,
         help="pca.json 下载地址",
     )
-    parser.add_argument(
+    extra = parser.add_mutually_exclusive_group()
+    extra.add_argument(
         "--deactivate-extra",
         action="store_true",
         help="把不在官方名单中的 region 置为无效（status=0）",
+    )
+    extra.add_argument(
+        "--purge-extra",
+        action="store_true",
+        help="硬删除不在官方名单中的 region，并清掉相关 address.region_id",
+    )
+    extra.add_argument(
+        "--reset",
+        action="store_true",
+        help="清空 region 后全量导入，id 从 1 开始；address.region_id 全部清 0",
     )
     parser.add_argument("--dry-run", action="store_true", help="只打印计划，不写库")
     return parser
@@ -63,21 +81,26 @@ def main(argv=None):
 
     conn = connect_mysql()
     try:
-        result = sync_official_regions(
-            conn,
-            triples,
-            deactivate_extra=args.deactivate_extra,
-            dry_run=args.dry_run,
-        )
+        if args.reset:
+            result = reset_and_import(conn, triples, dry_run=args.dry_run)
+        else:
+            result = sync_official_regions(
+                conn,
+                triples,
+                deactivate_extra=args.deactivate_extra,
+                purge_extra=args.purge_extra,
+                dry_run=args.dry_run,
+            )
     finally:
         conn.close()
 
     print(
-        "region_sync inserted=%s reactivated=%s deactivated=%s unchanged=%s dry_run=%s path=%s"
+        "region_sync inserted=%s reactivated=%s deactivated=%s purged=%s unchanged=%s dry_run=%s path=%s"
         % (
             result["inserted"],
             result["reactivated"],
             result["deactivated"],
+            result["purged"],
             result["unchanged"],
             args.dry_run,
             pca_path,
