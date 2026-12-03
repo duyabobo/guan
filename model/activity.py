@@ -133,12 +133,15 @@ class ActivityModel(BaseModel):
 
     @classmethod
     @timecost
-    def getConflictActivity(cls, passportId, start_time):
-        return getDbSession().query(cls.id).filter(
+    def getConflictActivity(cls, passportId, start_time, exclude_activity_id=None):
+        where = [
             or_(cls.boy_passport_id == passportId, cls.girl_passport_id == passportId),
             cls.start_time >= start_time.date(),
-            cls.start_time <= start_time.date() + datetime.timedelta(days=1)
-        ).all()
+            cls.start_time <= start_time.date() + datetime.timedelta(days=1),
+        ]
+        if exclude_activity_id is not None:
+            where.append(cls.id != exclude_activity_id)
+        return getDbSession().query(cls.id).filter(*where).all()
 
     @classmethod
     @timecost

@@ -13,6 +13,7 @@ from service.common.profile_board import ProfileBoardService
 from service.common.profile_match import ProfileMatchService
 from util.const.match import (
     DEFAULT_ADDRESS_URL,
+    GUANGUAN_LIST_EMPTY_FETCH_LIMIT,
     GUANGUAN_LIST_NEARBY_ADDRESS_LIMIT,
     GUANGUAN_LIST_OCCUPIED_FETCH_LIMIT,
     MODEL_SEX_FEMALE_INDEX,
@@ -71,8 +72,8 @@ class GuanguanService(BaseService):
     def getGuanguanList(self, longitude, latitude, limit, offset=0):
         """
         分页（对齐前端 _serverCount）：
-        - offset==0：第一页。实心→双心→心碎→单心，不足 pagesize 用无心兜底。
-        - offset>0：已返回 offset 条后的空场；SQL 起点 = offset − 第一页线索数。
+        - offset==0：线索（实心>双心>心碎>单心，同级距近优先再时间近）+ 固定一整页无心。
+        - offset>0：空场流续页，起点 = offset − 线索条数，与第一页无心无缝衔接。
         """
         if longitude == UNKNOWN_NEGATIVE_ONE or latitude == UNKNOWN_NEGATIVE_ONE:
             return [{
@@ -104,27 +105,19 @@ class GuanguanService(BaseService):
         )
 
     def _clue_page(self, longitude, latitude, nearby_ids, now, limit):
-        ranked, matched_ids = self._ranked_clues(longitude, latitude, nearby_ids, now)
-        empty_used = 0
-        if len(ranked) < limit:
-            need = limit - len(ranked)
-            empty_ranked, empty_has_more = self._empty_fill(
-                longitude, latitude, nearby_ids, now, need,
-            )
-            ranked = ranked + empty_ranked
-            empty_used = len(empty_ranked)
-            has_more = empty_has_more
-        else:
-            has_more = self._has_empty_candidates(nearby_ids, now)
-
+        ranked_clues, matched_ids = self._ranked_clues(longitude, latitude, nearby_ids, now)
+        empty_ranked = self._ranked_empties(longitude, latitude, nearby_ids, now)
+        empty_page = empty_ranked[:limit]
+        has_more = len(empty_ranked) > limit
+        ranked = ranked_clues + empty_page
         logger.info(
             "列表第一页 passport=%s clues=%s empty_fill=%s has_more=%s nearby=%s",
-            self.passportId, len(ranked) - empty_used, empty_used, has_more, len(nearby_ids),
+            self.passportId, len(ranked_clues), len(empty_page), has_more, len(nearby_ids),
         )
         return self._to_payload(ranked, matched_ids), has_more
 
     def _ranked_clues(self, longitude, latitude, nearby_ids, now):
-        """可展示线索（不含无心兜底），排序沿用心形优先级。"""
+        """有心线索：实心>半实心>双心>心碎>单心/匹配；同级距近再时间近。"""
         user_pairs, participated_ids = self._user_clue_pairs()
         match_pairs, matched_ids = self._matched_opposite_pairs(
             nearby_ids, now, participated_ids,
@@ -143,7 +136,7 @@ class GuanguanService(BaseService):
         return pairs, participated_ids
 
     def _matched_opposite_pairs(self, nearby_ids, now, participated_ids):
-        """单心：附近仅异性发起的邀请，批量对期望后内存过滤。"""
+        """单心匹配：附近仅异性发起的邀请，批量对期望后内存过滤。"""
         sex = ProfileBoardService.sex_of(self.passportId)
         if sex == MODEL_SEX_MALE_INDEX:
             sole_is_boy = False
@@ -164,35 +157,23 @@ class GuanguanService(BaseService):
         ]
         return pairs, matched_ids
 
-    def _empty_fill(self, longitude, latitude, nearby_ids, now, need):
-        """第一页兜底：取 need 条可展示空场；多取 1 条判断是否还有更多。"""
-        if need <= 0:
-            return [], False
+    def _ranked_empties(self, longitude, latitude, nearby_ids, now):
+        """无心候选：拉一批后按距近→时间近排序（与翻页共用同一序列）。"""
         rows = ActivityModel.list_empty_by_addresses(
-            nearby_ids, now, limit=need + 1, offset=0,
+            nearby_ids, now, limit=GUANGUAN_LIST_EMPTY_FETCH_LIMIT, offset=0,
         )
-        has_more_raw = len(rows) > need
-        pairs = [(a, PROGRESS_NOT_SELECTED) for a in rows]
-        ranked = self._rank_items(pairs, longitude, latitude, now, matched_ids=set())
-        return ranked[:need], has_more_raw or len(ranked) > need
+        pairs = [(activity, PROGRESS_NOT_SELECTED) for activity in rows]
+        return self._rank_items(pairs, longitude, latitude, now, matched_ids=set())
 
     def _empty_page(self, longitude, latitude, nearby_ids, now, limit, empty_offset):
-        rows = ActivityModel.list_empty_by_addresses(
-            nearby_ids, now, limit=limit + 1, offset=empty_offset,
-        )
-        has_more = len(rows) > limit
-        rows = rows[:limit]
-        pairs = [(a, PROGRESS_NOT_SELECTED) for a in rows]
-        ranked = self._rank_items(pairs, longitude, latitude, now, matched_ids=set())
+        ranked = self._ranked_empties(longitude, latitude, nearby_ids, now)
+        page = ranked[empty_offset:empty_offset + limit]
+        has_more = len(ranked) > empty_offset + limit
         logger.info(
-            "列表空场页 passport=%s empty_offset=%s got=%s",
-            self.passportId, empty_offset, len(ranked),
+            "列表空场页 passport=%s empty_offset=%s got=%s has_more=%s",
+            self.passportId, empty_offset, len(page), has_more,
         )
-        return self._to_payload(ranked, set()), has_more
-
-    def _has_empty_candidates(self, nearby_ids, now):
-        rows = ActivityModel.list_empty_by_addresses(nearby_ids, now, limit=1, offset=0)
-        return bool(rows)
+        return self._to_payload(page, set()), has_more
 
     def _rank_items(self, activity_pairs, longitude, latitude, now, matched_ids):
         address_map = self.getAddressMapByIds(list({a.address_id for a, _ in activity_pairs}))

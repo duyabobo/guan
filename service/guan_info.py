@@ -48,6 +48,17 @@ logger = logging.getLogger(__name__)
 _SEAT_OPS = (GUAN_INFO_OP_TYPE_INVITE, GUAN_INFO_OP_TYPE_JOIN)
 
 
+def is_activity_participant(passport_id, activity):
+    if not passport_id or not activity:
+        return False
+    return passport_id in (activity.boy_passport_id, activity.girl_passport_id)
+
+
+def seat_op_already_applied(op_type, passport_id, activity):
+    """本场已入座时，再次发起/加入视为幂等，不再弹冲突提示。"""
+    return op_type in _SEAT_OPS and is_activity_participant(passport_id, activity)
+
+
 class _OperateResult(object):
     def __init__(self, msg, notices=None):
         self.msg = msg
@@ -178,9 +189,7 @@ class GuanInfoService(BaseService):
         return sharer.id
 
     def _is_activity_participant(self, passport_id):
-        if not passport_id or not self.activityRecord:
-            return False
-        return passport_id in (self.activityRecord.boy_passport_id, self.activityRecord.girl_passport_id)
+        return is_activity_participant(passport_id, self.activityRecord)
 
     def _build_page(self, progress, opposite_passport_id, bottom_buttons, viewer):
         copy = guan_info_copy()
@@ -284,7 +293,9 @@ class GuanInfoService(BaseService):
             self.myInformationPage = self.myInformationPage + ret['errMsg']
 
     def timeIsConflict(self):
-        return bool(ActivityModel.getConflictActivity(self.passportId, self.activityRecord.start_time))
+        return bool(ActivityModel.getConflictActivity(
+            self.passportId, self.activityRecord.start_time, self.activityId,
+        ))
 
     def _booked_by_other(self, opType):
         """双方已约上之后，活动开始前本人仍可取消。其余操作按场次已被占处理。"""
@@ -297,6 +308,12 @@ class GuanInfoService(BaseService):
         self.reloadActivityRecord()
         if not self.activityRecord:
             return RESP_JOIN_ACTIVITY_FAILED
+        if seat_op_already_applied(op_type, self.passportId, self.activityRecord):
+            logger.info(
+                "座位操作幂等跳过 activity=%s passport=%s op=%s",
+                self.activityId, self.passportId, op_type,
+            )
+            return RESP_OK
         if op_type in _SEAT_OPS:
             unbound = PhoneBindService().block_if_unbound(self.passportId)
             if unbound:
