@@ -11,9 +11,9 @@ from util.const.match import (
 )
 from util.const.notice import HOME_PAGE, SCENE_REACTIVATE
 from util.const.progress import (
-    HEART_KIND_MATCH,
+    arrival_lead_ok,
     calc_distance_km,
-    should_show_guanguan_item,
+    list_max_distance_km,
 )
 
 _KNOWN_SEX = (MODEL_SEX_MALE_INDEX, MODEL_SEX_FEMALE_INDEX)
@@ -75,8 +75,10 @@ def _fits(viewer, sex, activity, profiles, address_of, now):
     distance_km = calc_distance_km(
         viewer.latitude, viewer.longitude, address.latitude, address.longitude,
     )
+    if distance_km is None or distance_km > list_max_distance_km():
+        return False
     minutes_until = (activity.start_time - now).total_seconds() / SECONDS_PER_MINUTE
-    return should_show_guanguan_item(HEART_KIND_MATCH, distance_km, minutes_until)
+    return arrival_lead_ok(distance_km, minutes_until)
 
 
 def _open_inviting(activity):

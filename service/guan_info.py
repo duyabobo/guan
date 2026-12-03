@@ -1,5 +1,6 @@
 #! /usr/bin/env python
 # -*- coding: utf-8 -*-
+import datetime
 import logging
 
 from model.activity import ActivityModel
@@ -16,6 +17,7 @@ from service.common.review_mode import phone_required
 from service.common.meet_outcome import apply_synced_result, record_my_fit, settle_due_meets
 from service.common.profile_board import ProfileBoardService
 from service.common.profile_match import ProfileMatchService, other_passport_id
+from service.common.presence import locations_of
 from service.meet_notice import MeetNoticeService, page_subscribe
 from service.phone_bind import PhoneBindService
 from util.class_helper import lazy_property
@@ -33,19 +35,31 @@ from util.const.match import (
 from util.const.mini_program import MYREQUIREMENT_PAGE, MYINFORMATION_PAGE_WITH_ERRMSG
 from util.const.progress import (
     HOLD_APPOINTMENT, HOLD_FIT, OP_CHOOSE_FIT, OP_TOWARD_MEET,
-    PROGRESS_DESC, PROGRESS_NOT_SELECTED, build_meet_share_guide,
-    calc_activity_progress, fit_marks_only_self, get_bottom_buttons, hold_block_reason,
-    meet_choice_ready, quit_is_allowed, relationship_hold, result_change_allowed,
+    PROGRESS_DESC, PROGRESS_NOT_SELECTED, arrival_lead_ok, build_meet_share_guide,
+    calc_activity_progress, calc_distance_km, fit_marks_only_self, get_bottom_buttons,
+    hold_block_reason, meet_choice_ready, quit_is_allowed, relationship_hold,
+    result_change_allowed,
 )
 from util.const.response import (
     RESP_OK, RESP_JOIN_ACTIVITY_FAILED, RESP_HAS_APPOINTMENT, RESP_HAS_FIT_PARTNER,
-    RESP_NEED_FILL_INFO, RESP_HAS_TIME_CONFLICT,
+    RESP_NEED_FILL_INFO, RESP_HAS_TIME_CONFLICT, RESP_ARRIVE_TOO_LATE,
     RESP_GUAN_INFO_UPDATE_SUCCESS_WITH_NOTI, RESP_MEET_RESULT_ERR,
 )
 
 logger = logging.getLogger(__name__)
 
 _SEAT_OPS = (GUAN_INFO_OP_TYPE_INVITE, GUAN_INFO_OP_TYPE_JOIN)
+
+
+def is_activity_participant(passport_id, activity):
+    if not passport_id or not activity:
+        return False
+    return passport_id in (activity.boy_passport_id, activity.girl_passport_id)
+
+
+def seat_op_already_applied(op_type, passport_id, activity):
+    """本场已入座时，再次发起/加入视为幂等，不再弹冲突提示。"""
+    return op_type in _SEAT_OPS and is_activity_participant(passport_id, activity)
 
 
 class _OperateResult(object):
@@ -106,7 +120,11 @@ class GuanInfoService(BaseService):
     def bottomButtons(self):
         """根据进展状态返回底部按钮配置（委托纯函数）"""
         ready = meet_choice_ready(self.activityRecord) if self.activityRecord else False
-        return get_bottom_buttons(self.progressStatus, self.opType, ready, self._my_meet_result())
+        start_time = self.activityRecord.start_time if self.activityRecord else None
+        return get_bottom_buttons(
+            self.progressStatus, self.opType, ready, self._my_meet_result(),
+            start_time=start_time,
+        )
 
     def _my_meet_result(self):
         record = self.activityRecord
@@ -178,9 +196,7 @@ class GuanInfoService(BaseService):
         return sharer.id
 
     def _is_activity_participant(self, passport_id):
-        if not passport_id or not self.activityRecord:
-            return False
-        return passport_id in (self.activityRecord.boy_passport_id, self.activityRecord.girl_passport_id)
+        return is_activity_participant(passport_id, self.activityRecord)
 
     def _build_page(self, progress, opposite_passport_id, bottom_buttons, viewer):
         copy = guan_info_copy()
@@ -284,19 +300,53 @@ class GuanInfoService(BaseService):
             self.myInformationPage = self.myInformationPage + ret['errMsg']
 
     def timeIsConflict(self):
-        return bool(ActivityModel.getConflictActivity(self.passportId, self.activityRecord.start_time))
+        return bool(ActivityModel.getConflictActivity(
+            self.passportId, self.activityRecord.start_time, self.activityId,
+        ))
 
     def _booked_by_other(self, opType):
-        """双方已约上之后，活动开始前本人仍可取消。其余操作按场次已被占处理。"""
+        """双方已约上后按取消门闩判断；其余非取消操作按场次已被占处理。"""
         if opType == GUAN_INFO_OP_TYPE_QUIT:
             ready = meet_choice_ready(self.activityRecord)
-            return not quit_is_allowed(self.progressStatus, ready)
+            return not quit_is_allowed(
+                self.progressStatus, ready,
+                start_time=self.activityRecord.start_time,
+            )
         return self.activityRecord.state == MODEL_ACTIVITY_STATE_INVITE_SUCCESS
+
+    def _arrive_too_late(self):
+        """发起/加入：按最近列表位置与距离档判断是否赶得及。"""
+        address = self.addressRecord
+        start_time = self.activityRecord.start_time if self.activityRecord else None
+        if not address or not start_time:
+            return RESP_JOIN_ACTIVITY_FAILED
+        point = locations_of([self.passportId]).get(self.passportId)
+        if not point:
+            logger.info("无位置跳过赶路校验 passport=%s activity=%s", self.passportId, self.activityId)
+            return None
+        latitude, longitude = point
+        distance_km = calc_distance_km(
+            latitude, longitude, address.latitude, address.longitude,
+        )
+        minutes_until = (start_time - datetime.datetime.now()).total_seconds() / 60.0
+        if arrival_lead_ok(distance_km, minutes_until):
+            return None
+        logger.info(
+            "赶不及到场 activity=%s passport=%s distance_km=%s minutes=%s",
+            self.activityId, self.passportId, distance_km, minutes_until,
+        )
+        return RESP_ARRIVE_TOO_LATE
 
     def _operate_block(self, op_type):
         self.reloadActivityRecord()
         if not self.activityRecord:
             return RESP_JOIN_ACTIVITY_FAILED
+        if seat_op_already_applied(op_type, self.passportId, self.activityRecord):
+            logger.info(
+                "座位操作幂等跳过 activity=%s passport=%s op=%s",
+                self.activityId, self.passportId, op_type,
+            )
+            return RESP_OK
         if op_type in _SEAT_OPS:
             unbound = PhoneBindService().block_if_unbound(self.passportId)
             if unbound:
@@ -319,6 +369,9 @@ class GuanInfoService(BaseService):
             blocked = self._hold_response(OP_TOWARD_MEET)
             if blocked:
                 return blocked
+            too_late = self._arrive_too_late()
+            if too_late:
+                return too_late
         if self.opType == GUAN_INFO_OP_TYPE_JOIN and not self._can_join():
             return RESP_JOIN_ACTIVITY_FAILED
         if op_type in _SEAT_OPS and self.timeIsConflict():

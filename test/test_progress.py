@@ -25,13 +25,12 @@ from util.const.progress import (
     HEART_KIND_BROKEN, HEART_KIND_DOUBLE, HEART_KIND_EMPTY, HEART_KIND_HALF, HEART_KIND_MATCH,
     HEART_KIND_SINGLE, HEART_KIND_SOLID, HEART_SORT_ORDER,
     HOLD_APPOINTMENT, HOLD_FIT, OP_CHOOSE_FIT, OP_TOWARD_MEET,
-    HALF_FIT_HINT, UNFIT_SYNC_HINT,
-    build_meet_share_guide, calc_activity_progress, calc_list_has_match, calc_list_heart_kind,
-    fit_marks_only_self, get_bottom_buttons,
-    hold_block_reason, meet_choice_ready, next_results_after_my_fit, quit_is_allowed, relationship_hold,
-    result_change_allowed,
-    guanguan_list_sort_key, limit_solid_heart_items, should_include_activity_for_match,
-    should_show_guanguan_item, LIST_WINDOW_MINUTES, MAX_LIST_DISTANCE_KM,
+    HALF_FIT_HINT, QUIT_LOCK_BEFORE_START, UNFIT_SYNC_HINT,
+    arrival_lead_ok, build_meet_share_guide, calc_activity_progress, calc_list_has_match,
+    calc_list_heart_kind, clue_list_sort_key, empty_list_sort_key, fit_marks_only_self,
+    get_bottom_buttons, hold_block_reason, meet_choice_ready, min_lead_minutes_for_distance,
+    next_results_after_my_fit, quit_is_allowed, relationship_hold, result_change_allowed,
+    should_include_activity_for_match,
 )
 from util.const.match import MODEL_ACTIVITY_STATE_EMPTY, MODEL_ACTIVITY_STATE_INVITING
 from util.const.base import (
@@ -263,15 +262,27 @@ class TestGetBottomButtons:
         assert buttons[0]['askSubscribe'] is True
 
     def test_wait_meet_shows_cancel_with_confirm(self):
-        buttons = get_bottom_buttons(PROGRESS_WAIT_MEET, GUAN_INFO_OP_TYPE_QUIT)
+        start = datetime.datetime(2026, 10, 24, 18, 0, 0)
+        now = start - QUIT_LOCK_BEFORE_START - datetime.timedelta(hours=1)
+        buttons = get_bottom_buttons(
+            PROGRESS_WAIT_MEET, GUAN_INFO_OP_TYPE_QUIT, start_time=start, now=now,
+        )
         assert buttons[0]['label'] == '取消'
         assert buttons[0]['needConfirm'] is True
         assert buttons[0]['askSubscribe'] is True
 
-    def test_quit_allowed_only_before_choice_buttons(self):
+    def test_quit_locked_from_two_hours_before_start_until_choice(self):
+        start = datetime.datetime(2026, 10, 24, 18, 0, 0)
+        before_lock = start - QUIT_LOCK_BEFORE_START - datetime.timedelta(seconds=1)
+        at_lock = start - QUIT_LOCK_BEFORE_START
         assert quit_is_allowed(PROGRESS_SELECTED) is True
-        assert quit_is_allowed(PROGRESS_WAIT_MEET) is True
-        assert quit_is_allowed(PROGRESS_WAIT_MEET, True) is False
+        assert quit_is_allowed(PROGRESS_WAIT_MEET, start_time=start, now=before_lock) is True
+        assert quit_is_allowed(PROGRESS_WAIT_MEET, start_time=start, now=at_lock) is False
+        assert quit_is_allowed(
+            PROGRESS_WAIT_MEET, start_time=start,
+            now=start + datetime.timedelta(minutes=30),
+        ) is False
+        assert quit_is_allowed(PROGRESS_WAIT_MEET, True, start_time=start) is False
         assert quit_is_allowed(PROGRESS_MET) is False
         assert quit_is_allowed(PROGRESS_AGREE) is False
         assert quit_is_allowed(PROGRESS_NOT_SELECTED) is False
@@ -286,9 +297,12 @@ class TestGetBottomButtons:
         after = start + datetime.timedelta(hours=1, minutes=1)
         assert meet_choice_ready(activity, before) is False
         assert meet_choice_ready(activity, after) is True
-        early = get_bottom_buttons(PROGRESS_WAIT_MEET, GUAN_INFO_OP_TYPE_QUIT, False)
+        mid = get_bottom_buttons(
+            PROGRESS_WAIT_MEET, GUAN_INFO_OP_TYPE_QUIT, False,
+            start_time=start, now=before,
+        )
         late = get_bottom_buttons(PROGRESS_WAIT_MEET, GUAN_INFO_OP_TYPE_QUIT, True)
-        assert early[0]['label'] == '取消'
+        assert mid == []
         assert [btn['label'] for btn in late] == ['合适', '不合适']
         assert late[0]['hint'] == HALF_FIT_HINT
         assert late[0]['askSubscribe'] is True
@@ -487,68 +501,30 @@ class TestGuanguanHeartKind:
         assert calc_list_has_match(PROGRESS_NOT_SELECTED, MODEL_ACTIVITY_STATE_INVITING, set()) is True
         assert calc_list_has_match(PROGRESS_WAIT_MEET, MODEL_ACTIVITY_STATE_INVITE_SUCCESS, set()) is False
 
-    def test_transient_item_requires_min_lead_by_distance(self):
-        from util.const.progress import (
-            LEAD_MINUTES_PER_DISTANCE_BUCKET,
-            min_lead_minutes_for_transient,
-        )
+    def test_arrival_lead_by_distance_bucket(self):
+        from util.const.progress import LEAD_MINUTES_PER_DISTANCE_BUCKET
 
-        near_lead = min_lead_minutes_for_transient(5)
-        mid_lead = min_lead_minutes_for_transient(15)
+        near_lead = min_lead_minutes_for_distance(5)
+        mid_lead = min_lead_minutes_for_distance(15)
         assert near_lead == LEAD_MINUTES_PER_DISTANCE_BUCKET
         assert mid_lead == 2 * LEAD_MINUTES_PER_DISTANCE_BUCKET
-        assert should_show_guanguan_item(HEART_KIND_EMPTY, 5, near_lead - 1) is False
-        assert should_show_guanguan_item(HEART_KIND_EMPTY, 5, near_lead + 10) is True
-        assert should_show_guanguan_item(HEART_KIND_EMPTY, 10, near_lead - 1) is False
-        assert should_show_guanguan_item(HEART_KIND_EMPTY, 10, near_lead) is True
-        assert should_show_guanguan_item(HEART_KIND_SINGLE, 15, mid_lead - 10) is False
-        assert should_show_guanguan_item(HEART_KIND_SINGLE, 15, mid_lead + 10) is True
-        assert should_show_guanguan_item(HEART_KIND_MATCH, 15, mid_lead - 10) is False
-        assert should_show_guanguan_item(HEART_KIND_MATCH, 15, mid_lead + 10) is True
-        assert should_show_guanguan_item(HEART_KIND_EMPTY, 20, mid_lead - 1) is False
-        assert should_show_guanguan_item(HEART_KIND_EMPTY, 20, mid_lead) is True
-        assert should_show_guanguan_item(HEART_KIND_DOUBLE, 5, 99999) is True
-
-    def test_hide_items_beyond_max_distance(self):
-        from util.const.progress import min_lead_minutes_at_max_distance
-
-        min_lead = min_lead_minutes_at_max_distance()
-        assert should_show_guanguan_item(HEART_KIND_EMPTY, MAX_LIST_DISTANCE_KM, min_lead) is True
-        assert should_show_guanguan_item(HEART_KIND_EMPTY, MAX_LIST_DISTANCE_KM, min_lead - 1) is False
-        assert should_show_guanguan_item(HEART_KIND_EMPTY, MAX_LIST_DISTANCE_KM + 1, min_lead) is False
-        assert should_show_guanguan_item(HEART_KIND_BROKEN, MAX_LIST_DISTANCE_KM + 1, 30) is True
+        assert arrival_lead_ok(5, near_lead - 1) is False
+        assert arrival_lead_ok(5, near_lead) is True
+        assert arrival_lead_ok(10, near_lead) is True
+        assert arrival_lead_ok(15, mid_lead - 1) is False
+        assert arrival_lead_ok(15, mid_lead) is True
+        assert arrival_lead_ok(None, 999) is False
+        assert arrival_lead_ok(5, None) is False
 
     def test_list_max_distance_follows_env(self, monkeypatch):
-        from util.const.progress import (
-            list_max_distance_km,
-            min_lead_minutes_at_max_distance,
-            min_lead_minutes_for_transient,
-        )
+        from util.const.progress import MAX_LIST_DISTANCE_KM, list_max_distance_km
 
-        configured_km = 50
-        monkeypatch.setenv("LIST_MAX_DISTANCE_KM", str(configured_km))
-        assert list_max_distance_km() == configured_km
-        lead = min_lead_minutes_for_transient(configured_km)
-        assert min_lead_minutes_at_max_distance() == lead
-        assert should_show_guanguan_item(HEART_KIND_EMPTY, configured_km, lead) is True
-        assert should_show_guanguan_item(HEART_KIND_EMPTY, configured_km, lead - 1) is False
-        assert should_show_guanguan_item(HEART_KIND_EMPTY, configured_km + 1, lead) is False
-
+        monkeypatch.setenv("LIST_MAX_DISTANCE_KM", "50")
+        assert list_max_distance_km() == 50
         monkeypatch.setenv("LIST_MAX_DISTANCE_KM", "0")
         assert list_max_distance_km() == MAX_LIST_DISTANCE_KM
         monkeypatch.setenv("LIST_MAX_DISTANCE_KM", "abc")
         assert list_max_distance_km() == MAX_LIST_DISTANCE_KM
-
-    def test_ignore_distance_keeps_future_items(self):
-        assert should_show_guanguan_item(
-            HEART_KIND_EMPTY, MAX_LIST_DISTANCE_KM + 1, 30, ignore_distance=True,
-        ) is True
-        assert should_show_guanguan_item(
-            HEART_KIND_EMPTY, None, LIST_WINDOW_MINUTES + 1, ignore_distance=True,
-        ) is True
-        assert should_show_guanguan_item(HEART_KIND_SINGLE, None, -1, ignore_distance=True) is False
-        assert should_show_guanguan_item(HEART_KIND_EMPTY, None, None, ignore_distance=True) is False
-        assert should_show_guanguan_item(HEART_KIND_DOUBLE, None, -1, ignore_distance=True) is True
 
     def test_match_filter_for_candidates(self):
         assert should_include_activity_for_match(
@@ -570,77 +546,38 @@ class TestGuanguanHeartKind:
     def test_heart_sort_order(self):
         ordered = [
             HEART_KIND_SOLID, HEART_KIND_HALF, HEART_KIND_DOUBLE, HEART_KIND_BROKEN,
-            HEART_KIND_SINGLE, HEART_KIND_MATCH, HEART_KIND_EMPTY,
+            HEART_KIND_SINGLE, HEART_KIND_MATCH,
         ]
         weights = [HEART_SORT_ORDER[kind] for kind in ordered]
         assert weights == sorted(weights)
+        assert HEART_KIND_EMPTY not in HEART_SORT_ORDER
 
-    def test_guanguan_list_sort_heart_before_distance(self):
+    def test_clue_sort_heart_then_time(self):
         now = datetime.datetime(2026, 1, 10, 12, 0, 0)
         sooner = now + datetime.timedelta(hours=1)
+        later = now + datetime.timedelta(hours=3)
         ranked = sorted([
-            (guanguan_list_sort_key(HEART_KIND_EMPTY, 1, sooner, now), 'empty_near'),
-            (guanguan_list_sort_key(HEART_KIND_MATCH, 1, sooner, now), 'match_near'),
-            (guanguan_list_sort_key(HEART_KIND_SINGLE, 50, sooner, now), 'single_far'),
-            (guanguan_list_sort_key(HEART_KIND_BROKEN, 80, sooner, now), 'broken_far'),
-            (guanguan_list_sort_key(HEART_KIND_DOUBLE, 90, sooner, now), 'double_far'),
-            (guanguan_list_sort_key(HEART_KIND_SOLID, 100, sooner, now), 'solid_far'),
+            (clue_list_sort_key(HEART_KIND_MATCH, sooner, now), 'match_soon'),
+            (clue_list_sort_key(HEART_KIND_SINGLE, later, now), 'single_later'),
+            (clue_list_sort_key(HEART_KIND_BROKEN, sooner, now), 'broken'),
+            (clue_list_sort_key(HEART_KIND_DOUBLE, sooner, now), 'double'),
+            (clue_list_sort_key(HEART_KIND_SOLID, later, now), 'solid_later'),
+            (clue_list_sort_key(HEART_KIND_SOLID, sooner, now), 'solid_soon'),
         ], key=lambda item: item[0])
         labels = [label for _, label in ranked]
         assert labels == [
-            'solid_far', 'double_far', 'broken_far', 'single_far', 'match_near', 'empty_near',
+            'solid_soon', 'solid_later', 'double', 'broken', 'single_later', 'match_soon',
         ]
 
-    def test_guanguan_list_sort_by_distance_then_time(self):
+    def test_empty_sort_distance_then_time(self):
         now = datetime.datetime(2026, 1, 10, 12, 0, 0)
         sooner = now + datetime.timedelta(hours=1)
         later = now + datetime.timedelta(hours=3)
         ranked = sorted([
-            (guanguan_list_sort_key(HEART_KIND_EMPTY, 15, sooner, now), 'far_soon'),
-            (guanguan_list_sort_key(HEART_KIND_EMPTY, 5, later, now), 'near_later'),
-            (guanguan_list_sort_key(HEART_KIND_EMPTY, 5, sooner, now), 'near_soon'),
-            (guanguan_list_sort_key(HEART_KIND_EMPTY, 5, later, now), 'near_later_dup'),
+            (empty_list_sort_key(15, sooner, now), 'far_soon'),
+            (empty_list_sort_key(5, later, now), 'near_later'),
+            (empty_list_sort_key(5, sooner, now), 'near_soon'),
+            (empty_list_sort_key(None, sooner, now), 'missing'),
         ], key=lambda item: item[0])
         labels = [label for _, label in ranked]
-        assert labels[0] == 'near_soon'
-        assert labels.index('near_soon') < labels.index('near_later')
-        assert labels.index('near_later') < labels.index('far_soon')
-
-    def test_sort_same_distance_prefers_sooner_time(self):
-        now = datetime.datetime(2026, 1, 10, 12, 0, 0)
-        sooner = now + datetime.timedelta(hours=1)
-        later = now + datetime.timedelta(hours=3)
-        assert guanguan_list_sort_key(HEART_KIND_EMPTY, 5, sooner, now) < guanguan_list_sort_key(
-            HEART_KIND_EMPTY, 5, later, now,
-        )
-        assert guanguan_list_sort_key(HEART_KIND_EMPTY, 5, sooner, now) < guanguan_list_sort_key(
-            HEART_KIND_EMPTY, 15, sooner, now,
-        )
-
-    def test_sort_missing_distance_goes_last(self):
-        now = datetime.datetime(2026, 1, 10, 12, 0, 0)
-        sooner = now + datetime.timedelta(hours=1)
-        assert guanguan_list_sort_key(HEART_KIND_EMPTY, 5, sooner, now) < guanguan_list_sort_key(
-            HEART_KIND_EMPTY, None, sooner, now,
-        )
-
-    def test_only_one_solid_heart_in_list(self):
-        items = [
-            ("solid", 1),
-            ("solid", 2),
-            ("broken", 3),
-        ]
-        limited = limit_solid_heart_items(items, lambda item: item[0])
-        assert [item[0] for item in limited] == ["solid", "broken"]
-
-    def test_permanent_hearts_always_show(self):
-        for kind in (HEART_KIND_BROKEN, HEART_KIND_SOLID, HEART_KIND_HALF, HEART_KIND_DOUBLE):
-            assert should_show_guanguan_item(kind, 50, 99999) is True
-
-    def test_list_window_is_seven_days(self):
-        from util.const.progress import LIST_WINDOW_DAYS
-        assert LIST_WINDOW_DAYS == 7
-        assert should_show_guanguan_item(HEART_KIND_SINGLE, 5, LIST_WINDOW_MINUTES) is True
-        assert should_show_guanguan_item(HEART_KIND_SINGLE, 5, LIST_WINDOW_MINUTES + 1) is False
-        assert should_show_guanguan_item(HEART_KIND_MATCH, 5, LIST_WINDOW_MINUTES) is True
-        assert should_show_guanguan_item(HEART_KIND_MATCH, 5, LIST_WINDOW_MINUTES + 1) is False
+        assert labels == ['near_soon', 'near_later', 'far_soon', 'missing']

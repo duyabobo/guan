@@ -19,26 +19,19 @@ from util.const.match import (
     MODEL_SEX_MALE_INDEX,
 )
 from util.const.progress import (
+    HEART_KIND_EMPTY,
     PROGRESS_NOT_SELECTED,
     PROGRESS_DESC,
     calc_activity_progress,
-    calc_distance_km,
     calc_list_has_match,
     calc_list_heart_kind,
-    guanguan_list_sort_key,
-    limit_solid_heart_items,
-    should_show_guanguan_item,
+    clue_list_sort_key,
 )
 from util.time_cost import timecost
 
 logger = logging.getLogger(__name__)
 
 UNKNOWN_NEGATIVE_ONE = -1
-
-
-def empty_stream_offset(received_count, clue_count):
-    """前端 offset=已返回条数；空场流起点 = 已返回 − 第一页线索条数。"""
-    return max(int(received_count) - int(clue_count), 0)
 
 
 class GuanguanService(BaseService):
@@ -70,9 +63,10 @@ class GuanguanService(BaseService):
     @timecost
     def getGuanguanList(self, longitude, latitude, limit, offset=0):
         """
-        分页（对齐前端 _serverCount）：
-        - offset==0：第一页。实心→双心→心碎→单心，不足 pagesize 用无心兜底。
-        - offset>0：已返回 offset 条后的空场；SQL 起点 = offset − 第一页线索数。
+        分页：
+        - offset==0：线索（心力优先，同类型按时间）+ 一页无心。
+        - offset>0：无心续页，offset=已返回无心条数；库内按经纬度差排序分页。
+        返回第三项 next_empty_offset：下一页无心起点。
         """
         if longitude == UNKNOWN_NEGATIVE_ONE or latitude == UNKNOWN_NEGATIVE_ONE:
             return [{
@@ -84,7 +78,7 @@ class GuanguanService(BaseService):
                 "heartKind": "empty",
                 "img": DEFAULT_ADDRESS_URL,
                 "address": "线下见面地址",
-            }], False
+            }], False, 0
 
         now = datetime.datetime.now()
         settle_due_meets(self.passportId)
@@ -97,41 +91,38 @@ class GuanguanService(BaseService):
         if offset <= 0:
             return self._clue_page(longitude, latitude, nearby_ids, now, limit)
 
-        ranked_clues, _ = self._ranked_clues(longitude, latitude, nearby_ids, now)
-        return self._empty_page(
-            longitude, latitude, nearby_ids, now, limit,
-            empty_stream_offset(offset, len(ranked_clues)),
-        )
+        return self._empty_page(longitude, latitude, nearby_ids, now, limit, offset)
 
     def _clue_page(self, longitude, latitude, nearby_ids, now, limit):
-        ranked, matched_ids = self._ranked_clues(longitude, latitude, nearby_ids, now)
-        empty_used = 0
-        if len(ranked) < limit:
-            need = limit - len(ranked)
-            empty_ranked, empty_has_more = self._empty_fill(
-                longitude, latitude, nearby_ids, now, need,
-            )
-            ranked = ranked + empty_ranked
-            empty_used = len(empty_ranked)
-            has_more = empty_has_more
-        else:
-            has_more = self._has_empty_candidates(nearby_ids, now)
-
-        logger.info(
-            "列表第一页 passport=%s clues=%s empty_fill=%s has_more=%s nearby=%s",
-            self.passportId, len(ranked) - empty_used, empty_used, has_more, len(nearby_ids),
+        ranked_clues, matched_ids = self._ranked_clues(nearby_ids, now)
+        empty_ranked, has_more = self._load_empty_ranked(
+            longitude, latitude, nearby_ids, now, limit, 0,
         )
-        return self._to_payload(ranked, matched_ids), has_more
+        ranked = ranked_clues + empty_ranked
+        logger.info(
+            "列表第一页 passport=%s clues=%s next_empty=%s has_more=%s nearby=%s",
+            self.passportId, len(ranked_clues), len(empty_ranked), has_more, len(nearby_ids),
+        )
+        return self._to_payload(ranked, matched_ids), has_more, len(empty_ranked)
 
-    def _ranked_clues(self, longitude, latitude, nearby_ids, now):
-        """可展示线索（不含无心兜底），排序沿用心形优先级。"""
+    def _ranked_clues(self, nearby_ids, now):
+        """有心线索：心力优先，同类型按开场时间近→远。"""
         user_pairs, participated_ids = self._user_clue_pairs()
         match_pairs, matched_ids = self._matched_opposite_pairs(
             nearby_ids, now, participated_ids,
         )
-        ranked = self._rank_items(
-            user_pairs + match_pairs, longitude, latitude, now, matched_ids,
+        activity_pairs = user_pairs + match_pairs
+        address_map = self.getAddressMapByIds(
+            list({activity.address_id for activity, _ in activity_pairs}),
         )
+        ranked = []
+        for activity, progress in activity_pairs:
+            address = address_map.get(activity.address_id)
+            has_match = calc_list_has_match(progress, activity.state, activity.id in matched_ids)
+            heart_kind = calc_list_heart_kind(progress, has_match=has_match)
+            sort_key = clue_list_sort_key(heart_kind, activity.start_time, now)
+            ranked.append((sort_key, activity, progress, heart_kind, address))
+        ranked.sort(key=lambda item: item[0])
         return ranked, matched_ids
 
     def _user_clue_pairs(self):
@@ -143,7 +134,7 @@ class GuanguanService(BaseService):
         return pairs, participated_ids
 
     def _matched_opposite_pairs(self, nearby_ids, now, participated_ids):
-        """单心：附近仅异性发起的邀请，批量对期望后内存过滤。"""
+        """匹配邀请：附近仅异性发起的邀请，批量对期望后内存过滤。"""
         sex = ProfileBoardService.sex_of(self.passportId)
         if sex == MODEL_SEX_MALE_INDEX:
             sole_is_boy = False
@@ -164,62 +155,35 @@ class GuanguanService(BaseService):
         ]
         return pairs, matched_ids
 
-    def _empty_fill(self, longitude, latitude, nearby_ids, now, need):
-        """第一页兜底：取 need 条可展示空场；多取 1 条判断是否还有更多。"""
-        if need <= 0:
-            return [], False
-        rows = ActivityModel.list_empty_by_addresses(
-            nearby_ids, now, limit=need + 1, offset=0,
-        )
-        has_more_raw = len(rows) > need
-        pairs = [(a, PROGRESS_NOT_SELECTED) for a in rows]
-        ranked = self._rank_items(pairs, longitude, latitude, now, matched_ids=set())
-        return ranked[:need], has_more_raw or len(ranked) > need
-
     def _empty_page(self, longitude, latitude, nearby_ids, now, limit, empty_offset):
+        ranked, has_more = self._load_empty_ranked(
+            longitude, latitude, nearby_ids, now, limit, empty_offset,
+        )
+        next_empty_offset = empty_offset + len(ranked)
+        logger.info(
+            "列表空场页 passport=%s empty_offset=%s got=%s next_empty=%s has_more=%s",
+            self.passportId, empty_offset, len(ranked), next_empty_offset, has_more,
+        )
+        return self._to_payload(ranked, set()), has_more, next_empty_offset
+
+    def _load_empty_ranked(self, longitude, latitude, nearby_ids, now, limit, empty_offset):
+        # 多取 1 条只为判断 hasMore，不进入返回列表
         rows = ActivityModel.list_empty_by_addresses(
-            nearby_ids, now, limit=limit + 1, offset=empty_offset,
+            nearby_ids, now, longitude, latitude,
+            limit=limit + 1, offset=empty_offset,
         )
         has_more = len(rows) > limit
-        rows = rows[:limit]
-        pairs = [(a, PROGRESS_NOT_SELECTED) for a in rows]
-        ranked = self._rank_items(pairs, longitude, latitude, now, matched_ids=set())
-        logger.info(
-            "列表空场页 passport=%s empty_offset=%s got=%s",
-            self.passportId, empty_offset, len(ranked),
+        page_rows = rows[:limit]
+        address_map = self.getAddressMapByIds(
+            [activity.address_id for activity in page_rows],
         )
-        return self._to_payload(ranked, set()), has_more
-
-    def _has_empty_candidates(self, nearby_ids, now):
-        rows = ActivityModel.list_empty_by_addresses(nearby_ids, now, limit=1, offset=0)
-        return bool(rows)
-
-    def _rank_items(self, activity_pairs, longitude, latitude, now, matched_ids):
-        address_map = self.getAddressMapByIds(list({a.address_id for a, _ in activity_pairs}))
         ranked = []
-        for activity, progress in activity_pairs:
+        for activity in page_rows:
             address = address_map.get(activity.address_id)
-            has_match = calc_list_has_match(progress, activity.state, activity.id in matched_ids)
-            heart_kind = calc_list_heart_kind(progress, has_match=has_match)
-            distance_km = calc_distance_km(
-                latitude, longitude,
-                address.latitude if address else 0,
-                address.longitude if address else 0,
+            ranked.append(
+                (None, activity, PROGRESS_NOT_SELECTED, HEART_KIND_EMPTY, address),
             )
-            minutes_until = None
-            if activity.start_time:
-                minutes_until = (activity.start_time - now).total_seconds() / 60.0
-            if not should_show_guanguan_item(heart_kind, distance_km, minutes_until):
-                continue
-            ranked.append((
-                guanguan_list_sort_key(heart_kind, distance_km, activity.start_time, now),
-                activity,
-                progress,
-                heart_kind,
-                address,
-            ))
-        ranked.sort(key=lambda item: item[0])
-        return limit_solid_heart_items(ranked, lambda item: item[3])
+        return ranked, has_more
 
     def _to_payload(self, ranked_items, matched_ids):
         guanguan_list = []

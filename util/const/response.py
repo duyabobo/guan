@@ -23,5 +23,6 @@ RESP_HAS_APPOINTMENT = {'code': 1202, 'errMsg': '已经有一场约好的见面�
 RESP_HAS_FIT_PARTNER = {'code': 1205, 'errMsg': '已经有待确认或在一起的见面，不能再约或再选合适'}
 RESP_HAS_TIME_CONFLICT = {'code': 1203, 'errMsg': '您有其他见面和本次时间冲突，请返回重新选择'}
 RESP_MEET_RESULT_ERR = {'code': 1204, 'errMsg': '修改见面结果失败'}
+RESP_ARRIVE_TOO_LATE = {'code': 1206, 'errMsg': '按当前位置赶不及到场，请换一场'}
 RESP_SUCCESS_WITH_NOTI_MIN_CODE = 9000
 RESP_GUAN_INFO_UPDATE_SUCCESS_WITH_NOTI = {'code': 9001, 'errMsg': '已取消'}

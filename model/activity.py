@@ -10,6 +10,7 @@ from sqlalchemy import func
 from sqlalchemy.sql import or_
 
 from model import BaseModel
+from model.address import AddressModel
 from util.const import match
 from util.const.base import MODEL_MEET_RESULT_UNKNOWN, MODEL_MEET_RESULT_FIT_CHOICE, \
     UNFIX_SHOW_DELAY_DAYS
@@ -133,12 +134,15 @@ class ActivityModel(BaseModel):
 
     @classmethod
     @timecost
-    def getConflictActivity(cls, passportId, start_time):
-        return getDbSession().query(cls.id).filter(
+    def getConflictActivity(cls, passportId, start_time, exclude_activity_id=None):
+        where = [
             or_(cls.boy_passport_id == passportId, cls.girl_passport_id == passportId),
             cls.start_time >= start_time.date(),
-            cls.start_time <= start_time.date() + datetime.timedelta(days=1)
-        ).all()
+            cls.start_time <= start_time.date() + datetime.timedelta(days=1),
+        ]
+        if exclude_activity_id is not None:
+            where.append(cls.id != exclude_activity_id)
+        return getDbSession().query(cls.id).filter(*where).all()
 
     @classmethod
     @timecost
@@ -179,19 +183,26 @@ class ActivityModel(BaseModel):
         return query.all()
 
     @classmethod
-    def list_empty_by_addresses(cls, address_ids, now, limit, offset=0):
-        """空场分页：固定 limit/offset。"""
+    def list_empty_by_addresses(cls, address_ids, now, longitude, latitude, limit, offset=0):
+        """空场分页：按经纬度差值平方近→远，同距按开场时间近→远。"""
         ids = [address_id for address_id in address_ids or [] if address_id]
         if not ids:
             return []
-        return getDbSession().query(cls).filter(
+        lng_delta = AddressModel.longitude - longitude
+        lat_delta = AddressModel.latitude - latitude
+        distance_order = lng_delta * lng_delta + lat_delta * lat_delta
+        return getDbSession().query(cls).join(
+            AddressModel, AddressModel.id == cls.address_id,
+        ).filter(
             cls.status == match.MODEL_STATUS_YES,
             cls.state == MODEL_ACTIVITY_STATE_EMPTY,
             cls.start_time > now,
             cls.address_id.in_(ids),
             cls.boy_passport_id == 0,
             cls.girl_passport_id == 0,
-        ).order_by(cls.start_time.asc(), cls.id.asc()).offset(max(offset, 0)).limit(limit).all()
+        ).order_by(
+            distance_order.asc(), cls.start_time.asc(), cls.id.asc(),
+        ).offset(max(offset, 0)).limit(limit).all()
 
     @classmethod
     @timecost

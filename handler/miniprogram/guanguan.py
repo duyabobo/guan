@@ -30,11 +30,14 @@ class GuanguanHandler(BaseHandler):
         _remember_list_location(self.currentPassportId, latitude, longitude)
         ggs = GuanguanService(self.currentPassportId)
         config_sufficient = ProfileBoardService.info_is_filled(self.currentPassportId) if self.currentPassportId else False
-        guanguan_list, has_more = ggs.getGuanguanList(longitude, latitude, limit, offset)
+        guanguan_list, has_more, next_empty_offset = ggs.getGuanguanList(
+            longitude, latitude, limit, offset,
+        )
 
         data = {
             "guanguanList": guanguan_list,
             "hasMore": has_more,
+            "nextEmptyOffset": next_empty_offset,
             "configSufficient": config_sufficient,
             "copy": list_page_copy(),
         }

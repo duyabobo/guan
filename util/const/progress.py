@@ -61,6 +61,8 @@ PROGRESS_NEED_CONFIRM = frozenset({
 # 活动开始后先保持约活动。满 1 小时才能选合适/不合适，满 7 天仍未选则视为合适。
 MEET_CHOICE_WAIT = datetime.timedelta(hours=1)
 MEET_AUTO_FIT_WAIT = datetime.timedelta(days=7)
+# 双方约上后，开始前 2 小时起直到可表态前不可取消
+QUIT_LOCK_BEFORE_START = datetime.timedelta(hours=2)
 UNFIT_SYNC_HINT = "这个结果会同步给对方，并通知对方"
 HALF_FIT_HINT = "双方都会变成半实心，对方也选合适后变成实心"
 
@@ -164,11 +166,16 @@ def _button(label, action, style_key, need_confirm, op_type=None, value=None, hi
     return button
 
 
-def quit_is_allowed(progress_status, choice_ready=False):
-    """发出邀请后可以取消。约活动在出现合适/不合适之前也可以取消。"""
+def quit_is_allowed(progress_status, choice_ready=False, start_time=None, now=None):
+    """单心可随时取消。双方约上后：进入 QUIT_LOCK_BEFORE_START 起直到可表态前，都不能取消。"""
     if progress_status == PROGRESS_SELECTED:
         return True
-    return progress_status == PROGRESS_WAIT_MEET and not choice_ready
+    if progress_status != PROGRESS_WAIT_MEET or choice_ready:
+        return False
+    now = now or datetime.datetime.now()
+    if not start_time:
+        return False
+    return now < start_time - QUIT_LOCK_BEFORE_START
 
 
 HOLD_APPOINTMENT = "appointment"
@@ -235,7 +242,7 @@ def _fit_buttons():
     ]
 
 
-def get_bottom_buttons(progress_status, op_type, choice_ready=False, my_result=0):
+def get_bottom_buttons(progress_status, op_type, choice_ready=False, my_result=0, start_time=None, now=None):
     """
     纯函数：根据进展状态和操作类型，返回底部按钮配置列表。
     不依赖任何 DB，可直接单元测试。
@@ -252,7 +259,7 @@ def get_bottom_buttons(progress_status, op_type, choice_ready=False, my_result=0
     if progress_status == PROGRESS_WAIT_MEET and choice_ready:
         return _fit_buttons()
 
-    if quit_is_allowed(progress_status, choice_ready):
+    if quit_is_allowed(progress_status, choice_ready, start_time=start_time, now=now):
         return [_button("取消", "operate", STYLE_CANCEL, True, op_type=GUAN_INFO_OP_TYPE_QUIT)]
 
     if progress_status == PROGRESS_MET:
@@ -294,7 +301,7 @@ HEART_KIND_HALF = "half"
 HEART_KIND_SOLID = "solid"
 HEART_KIND_BROKEN = "broken"
 
-# 列表排序：越靠前优先级越高。实心 > 半实心 > 双心 > 心碎 > 单心 > 匹配 > 空闲
+# 第一页线索优先级：实心 > 半实心 > 双心 > 心碎 > 单心 > 匹配（同类型再按时间）
 _HEART_SORT_PRIORITY = (
     HEART_KIND_SOLID,
     HEART_KIND_HALF,
@@ -302,31 +309,15 @@ _HEART_SORT_PRIORITY = (
     HEART_KIND_BROKEN,
     HEART_KIND_SINGLE,
     HEART_KIND_MATCH,
-    HEART_KIND_EMPTY,
 )
 HEART_SORT_ORDER = {
     kind: index for index, kind in enumerate(_HEART_SORT_PRIORITY)
 }
 
-PERMANENT_HEART_KINDS = frozenset({
-    HEART_KIND_BROKEN,
-    HEART_KIND_SOLID,
-    HEART_KIND_HALF,
-    HEART_KIND_DOUBLE,
-})
-
-TRANSIENT_HEART_KINDS = frozenset({
-    HEART_KIND_EMPTY,
-    HEART_KIND_MATCH,
-    HEART_KIND_SINGLE,
-})
-
 DISTANCE_BUCKET_KM = 10
-LIST_WINDOW_DAYS = 7
-LIST_WINDOW_MINUTES = LIST_WINDOW_DAYS * 24 * 60
-# 无心形 / 无坐标 / 无开场时间时排到最后
+# 无坐标 / 无开场时间时排到最后
 _MISSING_SORT_ORDER = 999999.0
-# 列表未约上场次的默认最远距离（公里）。运行时可用 LIST_MAX_DISTANCE_KM 覆盖。
+# 列表附近地址默认最远距离（公里），仅用于附近门店粗筛与促活。
 MAX_LIST_DISTANCE_KM = 100
 _LIST_DISTANCE_CONF_KEY = "list_max_distance_km"
 _LIST_DISTANCE_CONF_SECTION = "global"
@@ -337,7 +328,7 @@ EARTH_RADIUS_KM = 6371.0
 
 
 def list_max_distance_km():
-    """首页未约上场次最远可见距离（公里）。环境变量 LIST_MAX_DISTANCE_KM，默认见 MAX_LIST_DISTANCE_KM。"""
+    """附近粗筛最远距离（公里）。环境变量 LIST_MAX_DISTANCE_KM，默认见 MAX_LIST_DISTANCE_KM。"""
     raw = get_conf(
         _LIST_DISTANCE_CONF_KEY, str(MAX_LIST_DISTANCE_KM), _LIST_DISTANCE_CONF_SECTION,
     ).strip()
@@ -373,14 +364,41 @@ def distance_bucket_km(distance_km):
     return math.ceil(distance_km / DISTANCE_BUCKET_KM)
 
 
-def min_lead_minutes_for_transient(distance_km):
-    """还没约上的场次：每 10 公里至少提前 1 小时；剩余时间不够则不展示。"""
+def min_lead_minutes_for_distance(distance_km):
+    """参加时赶路：每 10 公里至少提前 1 小时。"""
     return distance_bucket_km(distance_km) * LEAD_MINUTES_PER_DISTANCE_BUCKET
 
 
 def min_lead_minutes_at_max_distance():
-    """最远可见距离对应的最少提前分钟数。"""
-    return min_lead_minutes_for_transient(list_max_distance_km())
+    """最远档对应的最少提前分钟数（促活扫描窗口用）。"""
+    return min_lead_minutes_for_distance(list_max_distance_km())
+
+
+def arrival_lead_ok(distance_km, minutes_until_start):
+    """按距离判断是否赶得及到场。"""
+    if minutes_until_start is None or minutes_until_start < 0:
+        return False
+    if distance_km is None:
+        return False
+    return minutes_until_start >= min_lead_minutes_for_distance(distance_km)
+
+
+def _minutes_until(start_time, now):
+    if not start_time:
+        return _MISSING_SORT_ORDER
+    return (start_time - now).total_seconds() / 60.0
+
+
+def clue_list_sort_key(heart_kind, start_time, now):
+    """第一页线索：心力优先，同类型按开场时间近→远。"""
+    heart_order = HEART_SORT_ORDER.get(heart_kind, _MISSING_SORT_ORDER)
+    return (heart_order, _minutes_until(start_time, now))
+
+
+def empty_list_sort_key(distance_km, start_time, now):
+    """无心流：距离近→远，同距按开场时间近→远。"""
+    distance_order = _MISSING_SORT_ORDER if distance_km is None else distance_km
+    return (distance_order, _minutes_until(start_time, now))
 
 
 def calc_list_heart_kind(progress_status, has_match=False):
@@ -432,48 +450,8 @@ def calc_list_has_match(progress_status, activity_state, in_matched_activity_ids
     return bool(in_matched_activity_ids)
 
 
-def should_show_guanguan_item(heart_kind, distance_km, minutes_until_start, ignore_distance=False):
-    if heart_kind in PERMANENT_HEART_KINDS:
-        return True
-    if minutes_until_start is None or minutes_until_start < 0:
-        return False
-    if heart_kind not in TRANSIENT_HEART_KINDS:
-        return False
-    if ignore_distance:
-        return True
-    if distance_km is None or distance_km > list_max_distance_km():
-        return False
-    if minutes_until_start > LIST_WINDOW_MINUTES:
-        return False
-    return minutes_until_start >= min_lead_minutes_for_transient(distance_km)
-
-
 def should_include_activity_for_match(progress_status, activity_id, activity_state, matched_activity_ids, activity_state_empty):
     """匹配过滤：已参与活动直接展示；候选场次需在资料匹配集合内"""
     if progress_status != PROGRESS_NOT_SELECTED:
         return True
     return activity_id in matched_activity_ids
-
-
-def limit_solid_heart_items(items, heart_kind_getter):
-    """首页实心标识最多展示一条（已排序列表上过滤）"""
-    solid_seen = False
-    limited = []
-    for item in items:
-        if heart_kind_getter(item) == HEART_KIND_SOLID:
-            if solid_seen:
-                continue
-            solid_seen = True
-        limited.append(item)
-    return limited
-
-
-def guanguan_list_sort_key(heart_kind, distance_km, start_time, now):
-    """列表排序：心形优先；同级按距离近优先；再按开场时间近优先。"""
-    heart_order = HEART_SORT_ORDER.get(heart_kind, _MISSING_SORT_ORDER)
-    distance_order = _MISSING_SORT_ORDER if distance_km is None else distance_km
-    if start_time:
-        minutes_until = (start_time - now).total_seconds() / 60.0
-    else:
-        minutes_until = _MISSING_SORT_ORDER
-    return (heart_order, distance_order, minutes_until)
