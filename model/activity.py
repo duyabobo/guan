@@ -158,17 +158,21 @@ class ActivityModel(BaseModel):
         return query.all()
 
     @classmethod
-    def list_inviting_occupied_by_addresses(cls, address_ids, now, limit):
-        """100km 内候选地址上、未来邀请中且已有人的场次。"""
+    def list_inviting_sole_seat_by_addresses(cls, address_ids, now, sole_is_boy, limit):
+        """附近邀请中、仅一方入座的场次。sole_is_boy=True 表示只有男生坐着。"""
         ids = [address_id for address_id in address_ids or [] if address_id]
         if not ids:
             return []
+        if sole_is_boy:
+            seat_filter = and_(cls.boy_passport_id > 0, cls.girl_passport_id == 0)
+        else:
+            seat_filter = and_(cls.girl_passport_id > 0, cls.boy_passport_id == 0)
         query = getDbSession().query(cls).filter(
             cls.status == match.MODEL_STATUS_YES,
             cls.state == MODEL_ACTIVITY_STATE_INVITING,
             cls.start_time > now,
             cls.address_id.in_(ids),
-            or_(cls.boy_passport_id > 0, cls.girl_passport_id > 0),
+            seat_filter,
         ).order_by(cls.start_time.asc(), cls.id.asc())
         if limit is not None:
             query = query.limit(limit)

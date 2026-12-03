@@ -9,11 +9,14 @@ from ral.cache import checkCache
 from service import BaseService
 from service.common.guan_helper import GuanHelper
 from service.common.meet_outcome import settle_due_meets
+from service.common.profile_board import ProfileBoardService
 from service.common.profile_match import ProfileMatchService
 from util.const.match import (
     DEFAULT_ADDRESS_URL,
     GUANGUAN_LIST_NEARBY_ADDRESS_LIMIT,
     GUANGUAN_LIST_OCCUPIED_FETCH_LIMIT,
+    MODEL_SEX_FEMALE_INDEX,
+    MODEL_SEX_MALE_INDEX,
 )
 from util.const.progress import (
     PROGRESS_NOT_SELECTED,
@@ -33,9 +36,9 @@ logger = logging.getLogger(__name__)
 UNKNOWN_NEGATIVE_ONE = -1
 
 
-def empty_page_sql_offset(page_index, limit):
-    """前端空场页码（从 1 起）转成 SQL offset。"""
-    return max(int(page_index) - 1, 0) * limit
+def empty_stream_offset(received_count, clue_count):
+    """前端 offset=已返回条数；空场流起点 = 已返回 − 第一页线索条数。"""
+    return max(int(received_count) - int(clue_count), 0)
 
 
 class GuanguanService(BaseService):
@@ -67,10 +70,9 @@ class GuanguanService(BaseService):
     @timecost
     def getGuanguanList(self, longitude, latitude, limit, offset=0):
         """
-        分页：
-        - offset==0：第一页。全量线索心形（匹配单心 + 自己的双心/实心/心碎/半实心/单心等），
-          按现有优先级排序，不受 pagesize 限制。匹配单心只取 100km 内有人场次再内存过滤。
-        - offset>0：第二页起。只查空场，固定 pagesize；offset 为 empty 页码（从 1 起）。
+        分页（对齐前端 _serverCount）：
+        - offset==0：第一页。实心→双心→心碎→单心，不足 pagesize 用无心兜底。
+        - offset>0：已返回 offset 条后的空场；SQL 起点 = offset − 第一页线索数。
         """
         if longitude == UNKNOWN_NEGATIVE_ONE or latitude == UNKNOWN_NEGATIVE_ONE:
             return [{
@@ -93,37 +95,86 @@ class GuanguanService(BaseService):
         )
 
         if offset <= 0:
-            items, has_more = self._clue_page(longitude, latitude, nearby_ids, now)
-        else:
-            items, has_more = self._empty_page(
-                longitude, latitude, nearby_ids, now, limit,
-                empty_page_sql_offset(offset, limit),
+            return self._clue_page(longitude, latitude, nearby_ids, now, limit)
+
+        ranked_clues, _ = self._ranked_clues(longitude, latitude, nearby_ids, now)
+        return self._empty_page(
+            longitude, latitude, nearby_ids, now, limit,
+            empty_stream_offset(offset, len(ranked_clues)),
+        )
+
+    def _clue_page(self, longitude, latitude, nearby_ids, now, limit):
+        ranked, matched_ids = self._ranked_clues(longitude, latitude, nearby_ids, now)
+        empty_used = 0
+        if len(ranked) < limit:
+            need = limit - len(ranked)
+            empty_ranked, empty_has_more = self._empty_fill(
+                longitude, latitude, nearby_ids, now, need,
             )
-        return items, has_more
+            ranked = ranked + empty_ranked
+            empty_used = len(empty_ranked)
+            has_more = empty_has_more
+        else:
+            has_more = self._has_empty_candidates(nearby_ids, now)
 
-    def _clue_page(self, longitude, latitude, nearby_ids, now):
-        user_activities = ActivityModel.getUserAllActivities(self.passportId)
-        user_pairs = [(a, self._calcActivityProgress(a)) for a in user_activities]
-        participated_ids = {a.id for a, _ in user_pairs}
-
-        occupied = ActivityModel.list_inviting_occupied_by_addresses(
-            nearby_ids, now, GUANGUAN_LIST_OCCUPIED_FETCH_LIMIT,
-        )
-        occupied = [a for a in occupied if a.id not in participated_ids]
-        matched_ids = ProfileMatchService.matched_activity_ids(self.passportId, occupied)
-        matched_occupied = [
-            (a, PROGRESS_NOT_SELECTED) for a in occupied if a.id in matched_ids
-        ]
-
-        ranked = self._rank_items(
-            user_pairs + matched_occupied, longitude, latitude, now, matched_ids,
-        )
         logger.info(
-            "列表第一页线索 passport=%s clues=%s nearby_addr=%s",
-            self.passportId, len(ranked), len(nearby_ids),
+            "列表第一页 passport=%s clues=%s empty_fill=%s has_more=%s nearby=%s",
+            self.passportId, len(ranked) - empty_used, empty_used, has_more, len(nearby_ids),
         )
-        has_more = self._has_empty_candidates(nearby_ids, now)
         return self._to_payload(ranked, matched_ids), has_more
+
+    def _ranked_clues(self, longitude, latitude, nearby_ids, now):
+        """可展示线索（不含无心兜底），排序沿用心形优先级。"""
+        user_pairs, participated_ids = self._user_clue_pairs()
+        match_pairs, matched_ids = self._matched_opposite_pairs(
+            nearby_ids, now, participated_ids,
+        )
+        ranked = self._rank_items(
+            user_pairs + match_pairs, longitude, latitude, now, matched_ids,
+        )
+        return ranked, matched_ids
+
+    def _user_clue_pairs(self):
+        pairs = []
+        participated_ids = set()
+        for activity in ActivityModel.getUserAllActivities(self.passportId):
+            participated_ids.add(activity.id)
+            pairs.append((activity, self._calcActivityProgress(activity)))
+        return pairs, participated_ids
+
+    def _matched_opposite_pairs(self, nearby_ids, now, participated_ids):
+        """单心：附近仅异性发起的邀请，批量对期望后内存过滤。"""
+        sex = ProfileBoardService.sex_of(self.passportId)
+        if sex == MODEL_SEX_MALE_INDEX:
+            sole_is_boy = False
+        elif sex == MODEL_SEX_FEMALE_INDEX:
+            sole_is_boy = True
+        else:
+            logger.info("列表匹配跳过：未填性别 passport=%s", self.passportId)
+            return [], set()
+
+        candidates = ActivityModel.list_inviting_sole_seat_by_addresses(
+            nearby_ids, now, sole_is_boy, GUANGUAN_LIST_OCCUPIED_FETCH_LIMIT,
+        )
+        candidates = [a for a in candidates if a.id not in participated_ids]
+        matched_ids = ProfileMatchService.matched_activity_ids(self.passportId, candidates)
+        pairs = [
+            (activity, PROGRESS_NOT_SELECTED)
+            for activity in candidates if activity.id in matched_ids
+        ]
+        return pairs, matched_ids
+
+    def _empty_fill(self, longitude, latitude, nearby_ids, now, need):
+        """第一页兜底：取 need 条可展示空场；多取 1 条判断是否还有更多。"""
+        if need <= 0:
+            return [], False
+        rows = ActivityModel.list_empty_by_addresses(
+            nearby_ids, now, limit=need + 1, offset=0,
+        )
+        has_more_raw = len(rows) > need
+        pairs = [(a, PROGRESS_NOT_SELECTED) for a in rows]
+        ranked = self._rank_items(pairs, longitude, latitude, now, matched_ids=set())
+        return ranked[:need], has_more_raw or len(ranked) > need
 
     def _empty_page(self, longitude, latitude, nearby_ids, now, limit, empty_offset):
         rows = ActivityModel.list_empty_by_addresses(
@@ -134,7 +185,7 @@ class GuanguanService(BaseService):
         pairs = [(a, PROGRESS_NOT_SELECTED) for a in rows]
         ranked = self._rank_items(pairs, longitude, latitude, now, matched_ids=set())
         logger.info(
-            "列表空场页 passport=%s offset=%s got=%s",
+            "列表空场页 passport=%s empty_offset=%s got=%s",
             self.passportId, empty_offset, len(ranked),
         )
         return self._to_payload(ranked, set()), has_more
