@@ -69,8 +69,8 @@ def test_button_debounce_allows_get_and_other_subjects_or_paths():
 
 
 def test_button_debounce_key_uses_milliseconds_ttl():
-    passport.checkButtonDebounce('tok-ttl', 'POST', '/login')
-    keys = redisConn.keys('btn_debounce:tok-ttl:POST:/login')
+    passport.checkButtonDebounce('tok-ttl', 'PUT', '/guan_info')
+    keys = redisConn.keys('btn_debounce:tok-ttl:PUT:/guan_info')
     assert keys
     assert 0 < redisConn.pttl(keys[0]) <= passport.BUTTON_DEBOUNCE_MS
 
@@ -91,11 +91,23 @@ def _handler(access_token='', sign='', passport_id=0, secret='', method='GET', p
     return handler
 
 
-def test_checker_applies_button_debounce_before_login_skip():
-    """登录跳过签名，但仍要拦住按钮连点。"""
-    Checker(_handler(access_token='tok-login', method='POST', path='/login')).check()
+def test_checker_skips_button_debounce_on_login():
+    """登录不走按钮防抖，允许失败后立刻重试。"""
+    Checker(_handler(access_token='', method='POST', path='/login')).check()
+    Checker(_handler(access_token='', method='POST', path='/login')).check()
+
+
+def test_checker_applies_button_debounce_on_write_apis(monkeypatch):
+    monkeypatch.setattr('util.auth.checkFailedCnt', lambda *args, **kwargs: None)
+    monkeypatch.setattr('util.auth.checkSuccessCnt', lambda *args, **kwargs: None)
+    monkeypatch.setattr('util.auth.checkUnique', lambda *args, **kwargs: None)
+    monkeypatch.setattr(Checker, 'check_sign', lambda self, secret: None)
+    monkeypatch.setattr(Checker, 'require_runtime_key', lambda self: None)
+    first = Checker(_handler(access_token='tok-write', method='PUT', path='/guan_info', secret='s'))
+    first.check()
+    second = Checker(_handler(access_token='tok-write', method='PUT', path='/guan_info', secret='s'))
     with pytest.raises(DebounceRejected):
-        Checker(_handler(access_token='tok-login', method='POST', path='/login')).check()
+        second.check()
 
 
 def test_reject_response_debounce_does_not_count_as_fail(monkeypatch):

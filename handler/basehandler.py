@@ -87,6 +87,9 @@ class BaseHandler(RequestHandler):
         self._parsedJsonBody = None
         super(BaseHandler, self).__init__(self.application, request, **kwargs)
 
+    def prepare(self):
+        self.timestamp = time.time()
+
     def __getattribute__(self, name):
         if name.upper() in BaseHandler.SUPPORTED_METHODS:
             method = packaging_response_data(super(BaseHandler, self).__getattribute__(name))

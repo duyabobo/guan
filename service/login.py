@@ -20,8 +20,10 @@ class LoginService(BaseService):
         """登录只把通行证放进会话。真实 unionid 只进 Redis，库里只留 AES fingerprint。"""
         passport = self._passport_for(assertion)
         if not passport:
+            logger.warning("登录未创建或找到通行证 provider=%s", assertion.provider)
             return None
         if not put_unionid(passport.id, assertion.secret_material):
+            logger.warning("登录写入运行时身份失败 passport=%s", passport.id)
             return None
         logger.info(
             "登录完成，身份查找值已落在通行证上 passport=%s provider=%s",

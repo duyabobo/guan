@@ -69,8 +69,8 @@ class WxHelper(object):
             )
             raise gen.Return({})
         logger.info(
-            "开始向微信换登录态 appidLen=%s secretLen=%s",
-            len(self.appid or ''), len(self.secret or ''),
+            "开始向微信换登录态 appidLen=%s secretLen=%s codeLen=%s",
+            len(self.appid or ''), len(self.secret or ''), len(str(js_code)),
         )
         path = _session_path({
             'js_code': js_code,
@@ -80,16 +80,53 @@ class WxHelper(object):
         })
         started = time.time()
         try:
-            payload = yield IOLoop.current().run_in_executor(
+            raw = yield IOLoop.current().run_in_executor(
                 None, _fetch_session, path, CODE_TO_SESSION_TIMEOUT)
         except (TimeoutError, socket.timeout, OSError, http.client.HTTPException) as exc:
             logger.warning(
-                "微信换登录态失败 err=%s cost=%.3f",
+                "微信换登录态网络失败 err=%s cost=%.3f",
                 type(exc).__name__, time.time() - started,
             )
             raise gen.Return({})
-        logger.info("微信登录态已返回 cost=%.3f", time.time() - started)
-        raise gen.Return(json.loads(payload) if payload else {})
+        raise gen.Return(_decode_session_body(raw, time.time() - started))
+
+
+def summarize_session_payload(payload):
+    """日志用：只记字段名、错误码和长度，不落 openid/unionid/session_key 明文。"""
+    if not isinstance(payload, dict):
+        return 'type=%s' % type(payload).__name__
+    openid = (payload.get('openid') or '').strip()
+    unionid = (payload.get('unionid') or '').strip()
+    return (
+        'keys=%s errcode=%s errmsg=%s openidLen=%s unionidLen=%s hasSessionKey=%s'
+        % (
+            sorted(payload.keys()),
+            payload.get('errcode'),
+            payload.get('errmsg') or '',
+            len(openid),
+            len(unionid),
+            bool(payload.get('session_key')),
+        )
+    )
+
+
+def _decode_session_body(raw, cost):
+    if not raw:
+        logger.warning("微信换登录态空响应 cost=%.3f", cost)
+        return {}
+    try:
+        payload = json.loads(raw)
+    except (TypeError, ValueError) as exc:
+        logger.warning(
+            "微信换登录态非 JSON err=%s bodyLen=%s cost=%.3f",
+            type(exc).__name__, len(raw), cost,
+        )
+        return {}
+    logger.info(
+        "微信换登录态完成 cost=%.3f bodyLen=%s %s",
+        cost, len(raw), summarize_session_payload(payload),
+    )
+    return payload
 
 
 def _session_path(params):
