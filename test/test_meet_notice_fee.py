@@ -2,7 +2,10 @@
 # -*- coding: utf-8 -*-
 import datetime
 
+from model import activity as activity_model
+from model import notice_sent as notice_sent_model
 from service.common.notice_due import NoticeJob, drop_sent, scheduled_notices, sent_key
+from service.meet_notice import MeetNoticeService
 from util.const.match import MODEL_ACTIVITY_STATE_INVITE_SUCCESS, MODEL_ACTIVITY_STATE_INVITING
 from util.const.notice import (
     LIST_EXPIRE_LEAD,
@@ -29,6 +32,23 @@ class _Activity(object):
         self.girl_passport_id = kwargs.get('girl_passport_id', 0)
         self.boy_meet_result = kwargs.get('boy_meet_result', 0)
         self.girl_meet_result = kwargs.get('girl_meet_result', 0)
+
+
+def _patch_scan(monkeypatch, rows, sent_keys=None):
+    dispatched = []
+    monkeypatch.setattr(
+        activity_model.ActivityModel, 'list_notice_candidates',
+        staticmethod(lambda *args: rows),
+    )
+    monkeypatch.setattr(
+        notice_sent_model.NoticeSentModel, 'sent_keys_for',
+        staticmethod(lambda activity_ids: sent_keys or set()),
+    )
+    monkeypatch.setattr(
+        MeetNoticeService, 'dispatch',
+        staticmethod(lambda jobs, record_sent: dispatched.append((jobs, record_sent))),
+    )
+    return dispatched
 
 
 def test_meet_push_tells_them_what_to_say_to_the_owner():
@@ -116,3 +136,46 @@ def test_drop_sent_keeps_unsent_scene():
     ]
     kept = drop_sent(jobs, {sent_key(9, 3, SCENE_DECIDE)})
     assert [job.passport_id for job in kept] == [4]
+
+
+def test_scan_accepts_empty_candidate_list(monkeypatch):
+    dispatched = _patch_scan(monkeypatch, [])
+    MeetNoticeService.scan(datetime.datetime(2026, 10, 25, 11, 0, 0))
+    assert dispatched == [([], True)]
+
+
+def test_scan_dispatches_due_jobs(monkeypatch):
+    start = datetime.datetime(2026, 10, 25, 11, 0, 0)
+    now = start - MEET_SOON_LEAD
+    row = _Activity(
+        id=9,
+        state=MODEL_ACTIVITY_STATE_INVITE_SUCCESS,
+        start_time=start,
+        boy_passport_id=3,
+        girl_passport_id=4,
+    )
+    dispatched = _patch_scan(monkeypatch, [row])
+    MeetNoticeService.scan(now)
+    jobs, record_sent = dispatched[0]
+    assert record_sent is True
+    assert {job.passport_id for job in jobs} == {3, 4}
+    assert {job.scene for job in jobs} == {SCENE_MEET_SOON}
+
+
+def test_scan_drops_already_sent(monkeypatch):
+    start = datetime.datetime(2026, 10, 25, 11, 0, 0)
+    now = start - MEET_SOON_LEAD
+    row = _Activity(
+        id=9,
+        state=MODEL_ACTIVITY_STATE_INVITE_SUCCESS,
+        start_time=start,
+        boy_passport_id=3,
+        girl_passport_id=4,
+    )
+    already = {
+        sent_key(9, 3, SCENE_MEET_SOON),
+        sent_key(9, 4, SCENE_MEET_SOON),
+    }
+    dispatched = _patch_scan(monkeypatch, [row], sent_keys=already)
+    MeetNoticeService.scan(now)
+    assert dispatched == [([], True)]

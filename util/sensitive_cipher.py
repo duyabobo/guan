@@ -3,7 +3,7 @@
 """用身份密钥材料做 AES-256-GCM。材料本身不写日志。
 
 业务密文：随机 nonce，与密文打成一列 blob（nonce||cipher+tag）。
-登录查找：确定性 nonce 加密 unionid 自身，得到可等值查找的 fingerprint。
+登录查找：确定性 nonce 加密 openid 自身，得到可等值查找的 fingerprint。
 """
 import base64
 import hashlib
@@ -17,8 +17,7 @@ from util.const.identity import (
     AES_TAG_BYTES,
     HKDF_INFO,
     HKDF_SALT,
-    UNION_FP_PREFIX,
-    UNION_LOOKUP_LEGACY_INFO,
+    OPENID_FP_PREFIX,
 )
 
 _JSON_SEPARATORS = (',', ':')
@@ -88,26 +87,18 @@ def _aes(secret_material, nonce):
     return AES.new(derive_key(secret_material), AES.MODE_GCM, nonce=nonce)
 
 
-def union_fingerprint(unionid):
-    """用原始 unionid 对自身做确定性 AES-GCM，得到登录查找值。"""
-    if not unionid:
+def openid_fingerprint(openid):
+    """用原始 openid 对自身做确定性 AES-GCM，得到登录查找值。"""
+    if not openid:
         raise ValueError('empty key material')
-    plain = unionid.encode('utf-8') if isinstance(unionid, str) else unionid
-    cipher = _aes(unionid, _FINGERPRINT_NONCE)
+    plain = openid.encode('utf-8') if isinstance(openid, str) else openid
+    cipher = _aes(openid, _FINGERPRINT_NONCE)
     ciphertext, tag = cipher.encrypt_and_digest(plain)
-    return UNION_FP_PREFIX + base64.b64encode(ciphertext + tag).decode('ascii')
+    return OPENID_FP_PREFIX + base64.b64encode(ciphertext + tag).decode('ascii')
 
 
-def is_union_fingerprint(stored):
-    return bool(stored) and str(stored).startswith(UNION_FP_PREFIX)
-
-
-def union_lookup(unionid):
-    """旧版 HMAC 查找值。仅登录双读迁移用。"""
-    if not unionid:
-        raise ValueError('empty key material')
-    text = unionid.encode('utf-8') if isinstance(unionid, str) else unionid
-    return hmac.new(text, UNION_LOOKUP_LEGACY_INFO, hashlib.sha256).hexdigest()
+def is_openid_fingerprint(stored):
+    return bool(stored) and str(stored).startswith(OPENID_FP_PREFIX)
 
 
 def seal_phone(secret_material, number):

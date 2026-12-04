@@ -5,23 +5,22 @@ import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
 
-from util.const.identity import AES_KEY_BYTES, AES_NONCE_BYTES, UNION_FP_PREFIX
+from util.const.identity import AES_KEY_BYTES, AES_NONCE_BYTES, OPENID_FP_PREFIX
 from util.sensitive_cipher import (
     decrypt,
     derive_key,
     encrypt,
-    is_union_fingerprint,
+    is_openid_fingerprint,
     open_blob,
     open_json,
     open_json_or_none,
     open_phone,
+    openid_fingerprint,
     pack_legacy_nonce_cipher,
     seal_blob,
     seal_json,
     seal_json_or_none,
     seal_phone,
-    union_fingerprint,
-    union_lookup,
 )
 
 
@@ -60,17 +59,15 @@ def test_empty_material_rejected():
     assert failed
 
 
-def test_union_fingerprint_is_deterministic_aes():
-    unionid = 'oUnionIdExampleValue'
-    first = union_fingerprint(unionid)
-    second = union_fingerprint(unionid)
+def test_openid_fingerprint_is_deterministic_aes():
+    openid = 'oOpenIdExampleValue'
+    first = openid_fingerprint(openid)
+    second = openid_fingerprint(openid)
     assert first == second
-    assert is_union_fingerprint(first)
-    assert first.startswith(UNION_FP_PREFIX)
-    assert unionid not in first
-    assert union_fingerprint('other-union') != first
-    assert union_lookup(unionid) == union_lookup(unionid)
-    assert union_lookup(unionid) != first
+    assert is_openid_fingerprint(first)
+    assert first.startswith(OPENID_FP_PREFIX)
+    assert openid not in first
+    assert openid_fingerprint('other-openid') != first
 
 
 def test_phone_seal_hides_plaintext_and_roundtrips():

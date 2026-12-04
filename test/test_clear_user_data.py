@@ -93,7 +93,7 @@ def test_truncate_error_restores_foreign_key_checks():
 def test_redis_drops_user_keys_only():
     client = fakeredis.FakeStrictRedis()
     user_keys = {
-        'runtime_union:7': 'union',
+        'runtime_openid:7': 'openid',
         'accessToken:v2:abc': 'session',
         'phone_bind:7': 'code',
         'phone_bind_gap:7': '1',
@@ -133,9 +133,9 @@ def test_redis_failure_does_not_truncate():
 
 def test_wipe_clears_login_state_and_tables():
     client = fakeredis.FakeStrictRedis()
-    client.set('runtime_union:1', 'union')
+    client.set('runtime_openid:1', 'openid')
     conn = _Conn()
     removed = clear_user_data.wipe_user_state(conn, client)
-    assert client.get('runtime_union:1') is None
+    assert client.get('runtime_openid:1') is None
     assert removed == len(clear_user_data.USER_DATA_TABLES)
     assert conn.commits == 1

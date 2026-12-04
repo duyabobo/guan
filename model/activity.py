@@ -103,7 +103,7 @@ class ActivityModel(BaseModel):
     @classmethod
     def list_notice_candidates(cls, now, decide_start, soon_end, expire_end, limit):
         """可能需要到点提醒的场次。窗口由调用方算好，这里只查一次。"""
-        rows = getDbSession().query(cls).filter(
+        return getDbSession().query(cls).filter(
             cls.status == match.MODEL_STATUS_YES,
             or_(
                 and_(

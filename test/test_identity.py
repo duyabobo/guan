@@ -12,7 +12,7 @@ from service.identity.wechat_session import (
     WX_FAIL_CODE_INVALID,
     WX_FAIL_CODE_USED,
     WX_FAIL_ERRCODE,
-    WX_FAIL_NO_UNIONID,
+    WX_FAIL_NO_OPENID,
     WX_FAIL_RATE_LIMIT,
     interpret_wechat_session,
     parse_wechat_session,
@@ -30,18 +30,17 @@ def test_session_has_no_identity_secret():
     assert payload['id'] == 7
 
 
-def test_parse_wechat_session_drops_session_key():
+def test_parse_wechat_session_uses_openid_as_secret():
     item = parse_wechat_session({
         'openid': 'openid-1',
-        'unionid': 'union-secret',
+        'unionid': 'union-ignored',
         'session_key': 'session-key',
     })
     assert item.provider == PROVIDER_WECHAT
     assert item.account_key == 'openid-1'
-    assert item.secret_material == 'union-secret'
-    assert 'union-secret' not in repr(item)
-    assert 'session-key' not in repr(item)
+    assert item.secret_material == 'openid-1'
     assert 'openid-1' not in repr(item)
+    assert 'session-key' not in repr(item)
 
 
 def test_summarize_session_payload_hides_secrets():
@@ -61,11 +60,13 @@ def test_summarize_session_payload_hides_secrets():
     assert 'openidLen=0' in summarize_session_payload({})
 
 
-def test_parse_rejects_missing_unionid():
-    assert parse_wechat_session({'openid': 'openid-1'}) is None
+def test_parse_accepts_openid_without_unionid():
+    item = parse_wechat_session({'openid': 'openid-1'})
+    assert item.account_key == 'openid-1'
+    assert item.secret_material == 'openid-1'
     assertion, fail_kind, errcode = interpret_wechat_session({'openid': 'openid-1'})
-    assert assertion is None
-    assert fail_kind == WX_FAIL_NO_UNIONID
+    assert assertion.secret_material == 'openid-1'
+    assert fail_kind is None
     assert errcode is None
 
 
@@ -88,17 +89,22 @@ def test_parse_rejects_incomplete_session():
 
 
 def test_parse_accepts_errcode_zero_as_success():
-    payload = {'errcode': 0, 'openid': 'openid-1', 'unionid': 'union-1'}
+    payload = {'errcode': 0, 'openid': 'openid-1'}
     item = parse_wechat_session(payload)
     assert item.account_key == 'openid-1'
-    assert item.secret_material == 'union-1'
-    as_text = parse_wechat_session({
-        'errcode': '0', 'openid': 'openid-2', 'unionid': 'union-2',
-    })
+    assert item.secret_material == 'openid-1'
+    as_text = parse_wechat_session({'errcode': '0', 'openid': 'openid-2'})
     assert as_text.account_key == 'openid-2'
     assertion, fail_kind, errcode = interpret_wechat_session(payload)
     assert assertion.account_key == 'openid-1'
     assert fail_kind is None
+    assert errcode is None
+
+
+def test_parse_rejects_missing_openid():
+    assertion, fail_kind, errcode = interpret_wechat_session({'session_key': 'x'})
+    assert assertion is None
+    assert fail_kind == WX_FAIL_NO_OPENID
     assert errcode is None
 
 
@@ -109,11 +115,10 @@ def test_login_maps_wechat_fail_to_specific_response():
         RESP_WX_BLOCKED,
         RESP_WX_CODE_INVALID,
         RESP_WX_CODE_USED,
-        RESP_WX_NO_UNIONID,
         RESP_WX_RATE_LIMIT,
     )
 
-    assert response_for_wx_fail(WX_FAIL_NO_UNIONID) == RESP_WX_NO_UNIONID
+    assert response_for_wx_fail(WX_FAIL_NO_OPENID) == RESP_WX_AUTH_FAILED
     assert response_for_wx_fail(WX_FAIL_CODE_USED) == RESP_WX_CODE_USED
     assert response_for_wx_fail(WX_FAIL_CODE_INVALID) == RESP_WX_CODE_INVALID
     assert response_for_wx_fail(WX_FAIL_RATE_LIMIT) == RESP_WX_RATE_LIMIT
@@ -123,7 +128,7 @@ def test_login_maps_wechat_fail_to_specific_response():
 
 
 def test_assertion_repr_hides_secret():
-    item = IdentityAssertion(PROVIDER_WECHAT, 'openid-1', 'union-secret')
+    item = IdentityAssertion(PROVIDER_WECHAT, 'openid-1', 'openid-1')
     assert repr(item) == 'IdentityAssertion(provider=%s)' % PROVIDER_WECHAT
 
 

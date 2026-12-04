@@ -5,7 +5,7 @@
 import logging
 import time
 
-from util.const.identity import RUNTIME_UNION_TTL_SEC, SESSION_KEY_PREFIX
+from util.const.identity import RUNTIME_OPENID_TTL_SEC, SESSION_KEY_PREFIX
 from util.encode import generate_secret
 from util.errors import DebounceRejected, RateLimitExceeded, ReplayDetected
 from util.redis_conn import decode_redis_value, redisConn
@@ -47,7 +47,7 @@ def putSession(accessToken, passport_id):
     loginKey = getLoginKey(accessToken)
     pipe = redisConn.pipeline()
     pipe.hset(loginKey, mapping=currentUserInfoJson)
-    pipe.expire(loginKey, RUNTIME_UNION_TTL_SEC)
+    pipe.expire(loginKey, RUNTIME_OPENID_TTL_SEC)
     pipe.execute()
     return secret
 

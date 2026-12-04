@@ -16,7 +16,6 @@ from service.identity.wechat_session import (
     WX_FAIL_ERRCODE,
     WX_FAIL_INVALID,
     WX_FAIL_NO_OPENID,
-    WX_FAIL_NO_UNIONID,
     WX_FAIL_RATE_LIMIT,
 )
 from service.login import LoginService
@@ -29,7 +28,6 @@ from util.const.response import (
     RESP_WX_BLOCKED,
     RESP_WX_CODE_INVALID,
     RESP_WX_CODE_USED,
-    RESP_WX_NO_UNIONID,
     RESP_WX_RATE_LIMIT,
 )
 from util.monitor import superMonitor, Response, superGenMonitor
@@ -41,7 +39,6 @@ _WX_FAIL_RESP = {
     WX_FAIL_CODE_INVALID: RESP_WX_CODE_INVALID,
     WX_FAIL_RATE_LIMIT: RESP_WX_RATE_LIMIT,
     WX_FAIL_BLOCKED: RESP_WX_BLOCKED,
-    WX_FAIL_NO_UNIONID: RESP_WX_NO_UNIONID,
     WX_FAIL_NO_OPENID: RESP_WX_AUTH_FAILED,
     WX_FAIL_INVALID: RESP_WX_AUTH_FAILED,
     WX_FAIL_ERRCODE: RESP_WX_AUTH_FAILED,

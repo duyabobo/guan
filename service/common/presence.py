@@ -4,14 +4,14 @@
 import logging
 
 from service.identity.runtime_key import unique_passport_ids
-from util.const.identity import RUNTIME_UNION_KEY, RUNTIME_UNION_TTL_SEC
+from util.const.identity import RUNTIME_OPENID_KEY, RUNTIME_OPENID_TTL_SEC
 from util.const.match import LATITUDE_MAX, LATITUDE_MIN, LONGITUDE_MAX, LONGITUDE_MIN
 from util.const.notice import PASSPORT_LOC_KEY, REACTIVATE_IDLE
 from util.redis_conn import decode_redis_value, redisConn
 
 logger = logging.getLogger(__name__)
 
-_LOC_TTL_SEC = RUNTIME_UNION_TTL_SEC
+_LOC_TTL_SEC = RUNTIME_OPENID_TTL_SEC
 
 
 def remember_location(passport_id, latitude, longitude):
@@ -38,13 +38,13 @@ def locations_of(passport_ids):
 
 
 def idle_passport_ids(passport_ids):
-    """每次已登录请求都会把 unionid 的过期时间拨回满额。剩余寿命变短，就是这段时间没来。"""
+    """每次已登录请求都会把 openid 的过期时间拨回满额。剩余寿命变短，就是这段时间没来。"""
     ids = unique_passport_ids(passport_ids)
     if not ids:
         return []
     pipe = redisConn.pipeline()
     for passport_id in ids:
-        pipe.pttl(RUNTIME_UNION_KEY % passport_id)
+        pipe.pttl(RUNTIME_OPENID_KEY % passport_id)
     remains = pipe.execute()
     idle_after = REACTIVATE_IDLE.total_seconds()
     idle = []
@@ -61,7 +61,7 @@ def _quiet_seconds(remain_ms):
     remain_ms = int(remain_ms)
     if remain_ms < 0:
         return 0
-    return RUNTIME_UNION_TTL_SEC - (remain_ms / 1000.0)
+    return RUNTIME_OPENID_TTL_SEC - (remain_ms / 1000.0)
 
 
 def _inside(latitude, longitude):

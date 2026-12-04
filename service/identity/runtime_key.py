@@ -1,33 +1,33 @@
 #! /usr/bin/env python
 # -*- coding: utf-8 -*-
-"""真实 unionid 只存在于 Redis。数据库里的封存值解不开它。"""
+"""运行时明文 openid 放 Redis；库里只有 fingerprint，解不开明文。"""
 import logging
 
 from service.sensitive.purpose import purpose_accepted
-from util.const.identity import RUNTIME_UNION_KEY, RUNTIME_UNION_TTL_SEC
+from util.const.identity import RUNTIME_OPENID_KEY, RUNTIME_OPENID_TTL_SEC
 from util.redis_conn import decode_redis_value, redisConn
 
 logger = logging.getLogger(__name__)
 
 
-def put_unionid(passport_id, unionid):
-    if not passport_id or not unionid:
+def put_openid(passport_id, openid):
+    if not passport_id or not openid:
         logger.error("拒绝写入空的运行时身份密钥 passport=%s", passport_id)
         return False
-    redisConn.set(_key(passport_id), unionid, ex=RUNTIME_UNION_TTL_SEC)
+    redisConn.set(_key(passport_id), openid, ex=RUNTIME_OPENID_TTL_SEC)
     logger.info("运行时身份密钥已写入 passport=%s", passport_id)
     return True
 
 
-def has_unionid(passport_id):
+def has_openid(passport_id):
     if not passport_id:
         return False
     return bool(redisConn.exists(_key(passport_id)))
 
 
-def touch_unionid(passport_id):
+def touch_openid(passport_id):
     if passport_id:
-        redisConn.expire(_key(passport_id), RUNTIME_UNION_TTL_SEC)
+        redisConn.expire(_key(passport_id), RUNTIME_OPENID_TTL_SEC)
 
 
 def unique_passport_ids(passport_ids):
@@ -68,4 +68,4 @@ def materials_for(passport_ids, purpose):
 
 
 def _key(passport_id):
-    return RUNTIME_UNION_KEY % int(passport_id)
+    return RUNTIME_OPENID_KEY % int(passport_id)

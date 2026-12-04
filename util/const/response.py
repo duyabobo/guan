@@ -9,7 +9,6 @@ RESP_WX_CODE_INVALID = {'code': 1002, 'errMsg': '登录凭证无效，请重试'
 RESP_WX_CODE_USED = {'code': 1002, 'errMsg': '登录凭证已使用，请重试'}
 RESP_WX_RATE_LIMIT = {'code': 1002, 'errMsg': '登录太频繁，请稍后再试'}
 RESP_WX_BLOCKED = {'code': 1002, 'errMsg': '当前账号暂不可登录'}
-RESP_WX_NO_UNIONID = {'code': 1002, 'errMsg': '未拿到 unionid，请确认小程序已绑定开放平台'}
 RESP_WX_AUTH_FAILED = {'code': 1002, 'errMsg': '微信登录失败，请稍后重试'}
 RESP_LOGIN_SAVE_FAILED = {'code': 1002, 'errMsg': '登录写入失败，请重试'}
 RESP_PARAM_INVALID = {'code': 1003, 'errMsg': '请求参数不正确'}

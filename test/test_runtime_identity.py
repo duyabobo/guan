@@ -10,9 +10,9 @@ from util.session_payload import session_payload
 from util.slot_blind import activity_slot_key, activity_slot_map
 
 
-def test_session_still_has_no_unionid():
+def test_session_still_has_no_openid_secret():
     payload = session_payload(7, 'sign-secret')
-    assert 'unionid' not in payload
+    assert 'openid' not in payload
     assert set(payload) == {'secret', 'id'}
 
 

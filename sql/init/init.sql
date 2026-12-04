@@ -33,16 +33,16 @@ CREATE TABLE IF NOT EXISTS `address` (
     KEY `idx_lng_lat` (`longitude`, `latitude`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='活动地点';
 
--- ── passport：账号。unionid 为 AES fingerprint；手机号为 pack_token 密文 ───
+-- ── passport：账号。openid_encry 为 AES fingerprint；手机号为 pack_token 密文 ───
 CREATE TABLE IF NOT EXISTS `passport` (
-    `id`          BIGINT UNSIGNED NOT NULL AUTO_INCREMENT COMMENT '通行证编号',
-    `phone`       VARCHAR(128)    NOT NULL DEFAULT '' COMMENT '手机号密文；空表示未绑定',
-    `unionid`     VARCHAR(255)    NULL DEFAULT NULL COMMENT 'unionid 的 AES fingerprint，不存明文',
-    `status`      TINYINT UNSIGNED NOT NULL DEFAULT 1,
-    `create_time` DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    `update_time` DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    `id`           BIGINT UNSIGNED NOT NULL AUTO_INCREMENT COMMENT '通行证编号',
+    `phone`        VARCHAR(128)    NOT NULL DEFAULT '' COMMENT '手机号密文；空表示未绑定',
+    `openid_encry` VARCHAR(255)    NULL DEFAULT NULL COMMENT 'openid 的 AES fingerprint，不存明文',
+    `status`       TINYINT UNSIGNED NOT NULL DEFAULT 1,
+    `create_time`  DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    `update_time`  DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     PRIMARY KEY (`id`),
-    UNIQUE KEY `uk_unionid` (`unionid`)
+    UNIQUE KEY `uk_openid_encry` (`openid_encry`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='账号';
 
 -- ── activity：活动场次（席位明文）──────────────────────────────────────────

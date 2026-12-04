@@ -5,7 +5,7 @@ import datetime
 from service.common.presence import idle_passport_ids, locations_of, remember_location
 from service.common.profile_catalog import SCOPE_INFO, SCOPE_REQUIREMENT
 from service.common.reactivate_due import ReactivateViewer, drop_cooled, pick_reactivate_jobs
-from util.const.identity import RUNTIME_UNION_KEY, RUNTIME_UNION_TTL_SEC
+from util.const.identity import RUNTIME_OPENID_KEY, RUNTIME_OPENID_TTL_SEC
 from util.const.match import (
     MODEL_ACTIVITY_STATE_INVITING,
     MODEL_SEX_FEMALE_INDEX,
@@ -172,10 +172,10 @@ def test_recently_pushed_user_is_cooled():
 
 
 def test_runtime_key_age_marks_idle_users():
-    fresh = RUNTIME_UNION_TTL_SEC
-    quiet = int(RUNTIME_UNION_TTL_SEC - REACTIVATE_IDLE.total_seconds() - 60)
-    redisConn.set(RUNTIME_UNION_KEY % 5, 'fresh', ex=fresh)
-    redisConn.set(RUNTIME_UNION_KEY % 6, 'quiet', ex=quiet)
+    fresh = RUNTIME_OPENID_TTL_SEC
+    quiet = int(RUNTIME_OPENID_TTL_SEC - REACTIVATE_IDLE.total_seconds() - 60)
+    redisConn.set(RUNTIME_OPENID_KEY % 5, 'fresh', ex=fresh)
+    redisConn.set(RUNTIME_OPENID_KEY % 6, 'quiet', ex=quiet)
     assert idle_passport_ids([5, 6, 7]) == [6]
 
 

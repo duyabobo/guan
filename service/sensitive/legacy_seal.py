@@ -20,7 +20,7 @@ def seal_legacy_plaintext():
         _drop_table(conn, 'activity_seat')
         _drop_table(conn, 'share')
         _drop_table(conn, 'identity_secret')
-        _widen_passport_unionid(conn)
+        _ensure_passport_openid_encry(conn)
     logger.info("明文资料/席位结构收束结束")
 
 
@@ -81,19 +81,44 @@ def _drop_profile_cipher(conn):
             logger.info("已删除 profile_attr.%s", column)
 
 
-def _widen_passport_unionid(conn):
+def _ensure_passport_openid_encry(conn):
     if 'passport' not in _table_names(conn):
+        return
+    cols = _column_names(conn, 'passport')
+    if 'unionid' in cols and 'openid_encry' not in cols:
+        if _has_index(conn, 'passport', 'uk_unionid'):
+            conn.execute(text("ALTER TABLE `passport` DROP INDEX `uk_unionid`"))
+        conn.execute(text(
+            "ALTER TABLE `passport` CHANGE COLUMN `unionid` `openid_encry` "
+            "VARCHAR(255) NULL DEFAULT NULL COMMENT 'openid 的 AES fingerprint，不存明文'"
+        ))
+        if not _has_index(conn, 'passport', 'uk_openid_encry'):
+            conn.execute(text(
+                "ALTER TABLE `passport` ADD UNIQUE KEY `uk_openid_encry` (`openid_encry`)"
+            ))
+        logger.info("已将 passport.unionid 改名为 openid_encry")
+        return
+    if 'openid_encry' not in cols:
         return
     row = conn.execute(text(
         "SELECT CHARACTER_MAXIMUM_LENGTH FROM information_schema.COLUMNS "
-        "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME='passport' AND COLUMN_NAME='unionid'"
+        "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME='passport' AND COLUMN_NAME='openid_encry'"
     )).fetchone()
     if row and row[0] and int(row[0]) >= 255:
         return
     conn.execute(text(
-        "ALTER TABLE `passport` MODIFY COLUMN `unionid` VARCHAR(255) NULL DEFAULT NULL "
-        "COMMENT 'unionid 的 AES fingerprint，不存明文'"
+        "ALTER TABLE `passport` MODIFY COLUMN `openid_encry` VARCHAR(255) NULL DEFAULT NULL "
+        "COMMENT 'openid 的 AES fingerprint，不存明文'"
     ))
+
+
+def _has_index(conn, table, index_name):
+    row = conn.execute(text(
+        "SELECT 1 FROM information_schema.STATISTICS "
+        "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME=:table_name AND INDEX_NAME=:index_name "
+        "LIMIT 1"
+    ), {'table_name': table, 'index_name': index_name}).fetchone()
+    return bool(row)
 
 
 def _drop_table(conn, table):

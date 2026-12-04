@@ -11,7 +11,7 @@ from ral.passport import (
     checkFailedCnt,
     checkSuccessCnt,
 )
-from service.identity.runtime_key import has_unionid, touch_unionid
+from service.identity.runtime_key import has_openid, touch_openid
 from util.const.identity import LOGIN_PATH
 from util.errors import RuntimeIdentityMissing, SignatureInvalid
 from util.sign_content import sign_digest
@@ -56,13 +56,13 @@ class Checker(object):
         setSuccessCnt(self.rate_subject)
 
     def require_runtime_key(self):
-        """已登录请求必须能在 Redis 里找到这次微信登录留下的 unionid。"""
+        """已登录请求必须能在 Redis 里找到这次微信登录留下的 openid。"""
         passport_id = int(self.currentPassport.get('id') or 0)
         if not passport_id:
             return
-        if not has_unionid(passport_id):
+        if not has_openid(passport_id):
             raise RuntimeIdentityMissing('runtime identity missing passport=%s' % passport_id)
-        touch_unionid(passport_id)
+        touch_openid(passport_id)
 
     def check_sign(self, secret):
         digest = sign_digest(

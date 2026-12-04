@@ -28,13 +28,13 @@ sys.path.insert(0, PROJECT_ROOT)
 sys.path.insert(0, SCRIPT_DIR)
 
 from clear_user_data import refuse_if_online, wipe_user_state
-from util.const.identity import RUNTIME_UNION_KEY, RUNTIME_UNION_TTL_SEC
+from util.const.identity import RUNTIME_OPENID_KEY, RUNTIME_OPENID_TTL_SEC
 from util.const.match import (
     MODEL_EDUCATION_211_INDEX,
     MODEL_EDUCATION_985_INDEX,
     MODEL_EDUCATION_FIRST_TIER_INDEX,
 )
-from util.sensitive_cipher import union_fingerprint
+from util.sensitive_cipher import openid_fingerprint
 
 logging.basicConfig(
     level=logging.INFO,
@@ -392,7 +392,7 @@ def ensure_addresses(conn, region_ids: list[int]) -> list[int]:
     return ordered_ids
 
 
-MOCK_UNION_PREFIX = 'mock-union-'
+MOCK_OPENID_PREFIX = 'mock-openid-'
 
 # 伪造账号。前三个保持原手机号，后面几个专门用来测匹配过滤。
 SEX_MALE = 1
@@ -503,8 +503,12 @@ MOCK_PROFILE_BY_PHONE = {
 }
 
 
-def _mock_unionid(phone):
-    return MOCK_UNION_PREFIX + phone
+def _mock_openid(phone):
+    return MOCK_OPENID_PREFIX + phone
+
+
+def _mock_openid_encry(phone):
+    return openid_fingerprint(_mock_openid(phone))
 
 
 def _redis_client():
@@ -513,49 +517,39 @@ def _redis_client():
     return redis.StrictRedis(host=host, port=port, password=os.environ.get('REDIS_PASSWORD') or None)
 
 
-def _remember_runtime_union(client, passport_id, unionid):
-    client.set(RUNTIME_UNION_KEY % int(passport_id), unionid, ex=RUNTIME_UNION_TTL_SEC)
+def _remember_runtime_openid(client, passport_id, openid):
+    client.set(RUNTIME_OPENID_KEY % int(passport_id), openid, ex=RUNTIME_OPENID_TTL_SEC)
 
 
-def _runtime_union(passport_id):
-    """登录时写入的 unionid。库里的封存值解不开。"""
-    if not passport_id:
-        return ''
-    value = _redis_client().get(RUNTIME_UNION_KEY % int(passport_id))
-    if isinstance(value, bytes):
-        value = value.decode('utf-8')
-    return value or ''
-
-
-def _mock_union_by_passport(conn):
+def _mock_openid_by_passport(conn):
     id_by_phone = _passport_id_by_phones(conn, list(MOCK_PASSPORT_PHONES))
-    return {passport_id: _mock_unionid(phone) for phone, passport_id in id_by_phone.items()}
+    return {passport_id: _mock_openid(phone) for phone, passport_id in id_by_phone.items()}
 
 
-def seed_runtime_unions(conn):
-    """把演示 unionid 放进 Redis。库里只留查找值，列表才能解开资料和座位。"""
-    union_by_passport = _mock_union_by_passport(conn)
-    if len(union_by_passport) != len(MOCK_PASSPORT_PHONES):
+def seed_runtime_openids(conn):
+    """把演示 openid 放进 Redis。库里只留查找值，列表才能解开资料和座位。"""
+    openid_by_passport = _mock_openid_by_passport(conn)
+    if len(openid_by_passport) != len(MOCK_PASSPORT_PHONES):
         raise RuntimeError('演示账号不齐，无法写入运行时身份密钥')
     client = _redis_client()
-    for passport_id, unionid in union_by_passport.items():
-        _remember_runtime_union(client, passport_id, unionid)
-    logger.info("  [写入] 运行时身份密钥 %d 个", len(union_by_passport))
+    for passport_id, openid in openid_by_passport.items():
+        _remember_runtime_openid(client, passport_id, openid)
+    logger.info("  [写入] 运行时身份密钥 %d 个", len(openid_by_passport))
 
 
 def seed_passports(conn) -> list[int]:
     rows = [
-        {'phone': '', 'unionid': union_fingerprint(_mock_unionid(phone)), 'status': 1}
+        {'phone': '', 'openid_encry': _mock_openid_encry(phone), 'status': 1}
         for phone in MOCK_PASSPORT_PHONES
     ]
     return _insert_if_empty(conn, 'passport', rows)
 
 
 def ensure_mock_passports(conn):
-    """按演示 unionid fingerprint 补齐。手机号不入库。"""
+    """按演示 openid fingerprint 补齐。手机号不入库。"""
     existing = _passport_id_by_phones(conn, list(MOCK_PASSPORT_PHONES))
     missing = [
-        (union_fingerprint(_mock_unionid(phone)),)
+        (_mock_openid_encry(phone),)
         for phone in MOCK_PASSPORT_PHONES
         if phone not in existing
     ]
@@ -564,7 +558,7 @@ def ensure_mock_passports(conn):
         return
     with conn.cursor() as cur:
         cur.executemany(
-            "INSERT INTO `passport` (`phone`, `unionid`, `status`) VALUES ('', %s, 1)",
+            "INSERT INTO `passport` (`phone`, `openid_encry`, `status`) VALUES ('', %s, 1)",
             missing,
         )
     conn.commit()
@@ -809,11 +803,11 @@ def _passport_id_by_sql(conn, sql, params):
 
 
 def _passport_id_by_phones(conn, phones):
-    """演示账号用 unionid 查找值找人。手机号只作为种子里的别名，不写入数据库。"""
+    """演示账号用 openid 查找值找人。手机号只作为种子里的别名，不写入数据库。"""
     if not phones:
         return {}
     key_by_phone = {
-        phone: union_fingerprint(_mock_unionid(phone))
+        phone: _mock_openid_encry(phone)
         for phone in phones
         if phone in MOCK_PASSPORT_PHONES
     }
@@ -822,14 +816,14 @@ def _passport_id_by_phones(conn, phones):
     placeholders = ", ".join(["%s"] * len(key_by_phone))
     with conn.cursor() as cur:
         cur.execute(
-            f"SELECT `unionid`, `id` FROM `passport` WHERE `status`=1 AND `unionid` IN ({placeholders})",
+            f"SELECT `openid_encry`, `id` FROM `passport` WHERE `status`=1 AND `openid_encry` IN ({placeholders})",
             tuple(key_by_phone.values()),
         )
         id_by_key = {row[0]: row[1] for row in cur.fetchall()}
     return {
-        phone: id_by_key[union_key]
-        for phone, union_key in key_by_phone.items()
-        if union_key in id_by_key
+        phone: id_by_key[openid_key]
+        for phone, openid_key in key_by_phone.items()
+        if openid_key in id_by_key
     }
 
 
@@ -972,14 +966,14 @@ def _login_user_profile():
     }
 
 
-def _fill_login_user_profile(conn, passport_id, material=None):
+def _fill_login_user_profile(conn, passport_id):
     """补缺并覆盖长文案演示维度，方便本地反复看折行效果。"""
     dims = _expand_profile(_login_user_profile())
     _overwrite_one_profile(conn, passport_id, dims)
     logger.info("  [写入] 登录用户资料明文 passport=%s", passport_id)
 
 
-def _upsert_login_scene(conn, address_id, boy_id, girl_id, state, boy_result, girl_result, start, extra_unions=None):
+def _upsert_login_scene(conn, address_id, boy_id, girl_id, state, boy_result, girl_result, start):
     """新建一场，席位直接写 activity 明文列。"""
     with conn.cursor() as cur:
         cur.execute(
@@ -1021,12 +1015,12 @@ def ensure_match_probe_activities(conn) -> list[int]:
 
 
 def _current_login_passport_id(conn):
-    mock_keys = [union_fingerprint(_mock_unionid(phone)) for phone in MOCK_PASSPORT_PHONES]
+    mock_keys = [_mock_openid_encry(phone) for phone in MOCK_PASSPORT_PHONES]
     placeholders = ", ".join(["%s"] * len(mock_keys))
     return _passport_id_by_sql(
         conn,
         "SELECT `id` FROM `passport` WHERE `status`=1 "
-        f"AND (`unionid` IS NULL OR `unionid` NOT IN ({placeholders})) "
+        f"AND (`openid_encry` IS NULL OR `openid_encry` NOT IN ({placeholders})) "
         "ORDER BY `id` DESC LIMIT 1",
         tuple(mock_keys),
     )
@@ -1074,7 +1068,7 @@ def seed_current_user(conn):
     region_ids = ensure_regions(conn)
     address_ids = ensure_addresses(conn, region_ids)
     ensure_mock_passports(conn)
-    seed_runtime_unions(conn)
+    seed_runtime_openids(conn)
     seed_profile_attrs(conn)
     ensure_empty_slot_activities(conn, address_ids)
     activity_ids = ensure_login_user_demo(conn)
@@ -1112,7 +1106,7 @@ def reset_and_seed_demo(conn, region_ids):
     address_ids = ensure_addresses(conn, region_ids)
     passport_ids = seed_passports(conn)
     ensure_mock_passports(conn)
-    seed_runtime_unions(conn)
+    seed_runtime_openids(conn)
     seed_profile_attrs(conn)
     seed_activities(conn, passport_ids, address_ids)
     ensure_empty_slot_activities(conn, address_ids)

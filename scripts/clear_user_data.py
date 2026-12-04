@@ -25,7 +25,7 @@ from service.common.phone_number import (
     PHONE_GAP_PASSPORT_KEY,
     PHONE_TRY_KEY,
 )
-from util.const.identity import RUNTIME_UNION_KEY, SESSION_KEY_PREFIX
+from util.const.identity import RUNTIME_OPENID_KEY, SESSION_KEY_PREFIX
 from util.const.notice import ONLINE_SERVER, PASSPORT_LOC_KEY
 
 logging.basicConfig(level=logging.INFO, format='%(asctime)s [%(levelname)s] %(message)s')
@@ -55,7 +55,7 @@ def _glob_from_template(template):
 
 
 USER_REDIS_GLOBS = (
-    _glob_from_template(RUNTIME_UNION_KEY),
+    _glob_from_template(RUNTIME_OPENID_KEY),
     _glob_from_template(SESSION_KEY_PREFIX),
     _glob_from_template(PHONE_CODE_KEY),
     _glob_from_template(PHONE_GAP_PASSPORT_KEY),

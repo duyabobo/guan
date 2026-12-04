@@ -16,31 +16,31 @@ logger = logging.getLogger(__name__)
 
 
 class PassportModel(BaseModel):
-    """账号。身份只留编号、手机号密文、unionid 的 AES fingerprint。"""
+    """账号。身份只留编号、手机号密文、openid 的 AES fingerprint。"""
     __tablename__ = 'passport'
     id = Column(Integer, primary_key=True)
-    phone = Column(String(128), default='')  # 用 unionid 材料加密后的手机号
-    unionid = Column(String(255))  # AES fingerprint，不存明文
+    phone = Column(String(128), default='')  # 用 openid 材料加密后的手机号
+    openid_encry = Column(String(255))  # AES fingerprint，不存明文
     status = Column(Integer, default=1)
     update_time = Column(TIMESTAMP, default=func.now(), onupdate=func.now())
     create_time = Column(TIMESTAMP, default=func.now())
 
     @classmethod
-    def get_by_union_key(cls, union_key):
-        if not union_key:
+    def get_by_openid_key(cls, openid_key):
+        if not openid_key:
             return None
         return getDbSession().query(cls).filter(
-            cls.unionid == union_key,
+            cls.openid_encry == openid_key,
             cls.status == match.MODEL_STATUS_YES,
         ).first()
 
     @classmethod
-    def add_with_union_key(cls, union_key):
-        if not union_key:
+    def add_with_openid_key(cls, openid_key):
+        if not openid_key:
             logger.error("拒绝创建没有身份查找值的通行证")
             return None
         passport = cls(
-            unionid=union_key,
+            openid_encry=openid_key,
             phone='',
             status=match.MODEL_STATUS_YES,
         )
@@ -48,17 +48,6 @@ class PassportModel(BaseModel):
         getDbSession().flush()
         logger.info("已创建通行证 passport=%s", passport.id)
         return passport
-
-    @classmethod
-    def rewrite_union_key(cls, passport_id, union_key):
-        if not passport_id or not union_key:
-            return False
-        updated = getDbSession().query(cls).filter(
-            cls.id == passport_id,
-            cls.status == match.MODEL_STATUS_YES,
-        ).update({cls.unionid: union_key}, synchronize_session=False)
-        getDbSession().flush()
-        return bool(updated)
 
     @classmethod
     def save_phone(cls, passport_id, sealed):
