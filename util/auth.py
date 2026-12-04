@@ -3,7 +3,14 @@
 # 一人一密的请求签名：用会话里的 secret 对 path、method 和参数做 md5，并校验序号防重放。
 import hmac
 
-from ral.passport import checkUnique, setFailCnt, setSuccessCnt, checkFailedCnt, checkSuccessCnt
+from ral.passport import (
+    checkButtonDebounce,
+    checkUnique,
+    setFailCnt,
+    setSuccessCnt,
+    checkFailedCnt,
+    checkSuccessCnt,
+)
 from service.identity.runtime_key import has_unionid, touch_unionid
 from util.const.identity import LOGIN_PATH
 from util.errors import RuntimeIdentityMissing, SignatureInvalid
@@ -32,6 +39,7 @@ class Checker(object):
         攻击是不能完全防控的，还需要监控日志识别恶意ip和虚假user，并进行管控和清理。"""
         checkFailedCnt(self.remote_ip)  # 有爬取用户信息攻击行为时放开，1次redis查询操作
         checkSuccessCnt(self.rate_subject)  # 有消耗服务资源攻击行为时放开，1～3次redis操作
+        checkButtonDebounce(self.rate_subject, self.method, self.path)
         if self.path == LOGIN_PATH:
             return
         self.check_sign(self.secret)  # 1次解密操作

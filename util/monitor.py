@@ -9,8 +9,14 @@ from tornado import gen
 import util.ctx
 from util.log import monitor_logger
 from util.auth import Checker
-from util.const.response import RESP_TOP_MONITOR_ERROR, RESP_SIGN_INVALID, RESP_OK, RESP_PARAM_INVALID
-from util.errors import InvalidParameter, RequestRejected
+from util.const.response import (
+    RESP_TOP_MONITOR_ERROR,
+    RESP_SIGN_INVALID,
+    RESP_OK,
+    RESP_PARAM_INVALID,
+    RESP_TOO_FREQUENT,
+)
+from util.errors import DebounceRejected, InvalidParameter, RequestRejected
 from util.log_redact import redact_body, redact_uri, summarize_for_log
 from util.obj_util import object_2_dict
 
@@ -53,6 +59,9 @@ def httpReturn(handler, response, err=None):
 
 def _reject_response(handler, checker, exc):
     """校验阶段没通过。预期内的拒绝（签名、重放、限频）只记一行，其它异常才带堆栈。"""
+    # 防抖不是攻击：不记失败限频，也不回 1004（前端会清登录）
+    if isinstance(exc, DebounceRejected):
+        return httpReturn(handler, Response(msg=RESP_TOO_FREQUENT))
     checker.fail()
     if isinstance(exc, RequestRejected):
         logger.warning("请求被拒绝 path=%s reason=%s", handler.request.path, exc)

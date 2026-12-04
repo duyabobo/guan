@@ -18,6 +18,7 @@ RESP_PHONE_CODE_TOO_SOON = {'code': 1005, 'errMsg': '请稍后再获取验证码
 RESP_SMS_UNAVAILABLE = {'code': 1005, 'errMsg': '验证码暂时发不出去'}
 RESP_PHONE_BIND_FAILED = {'code': 1005, 'errMsg': '验证码不正确'}
 RESP_PHONE_REQUIRED = {'code': 1006, 'errMsg': '请先完成手机号验证'}
+RESP_TOO_FREQUENT = {'code': 1007, 'errMsg': '操作太快了，请稍后再试'}
 RESP_JOIN_ACTIVITY_FAILED = {'code': 1201, 'errMsg': '本次见面已被别人预约，请返回重新选择'}
 RESP_HAS_APPOINTMENT = {'code': 1202, 'errMsg': '已经有一场约好的见面，不能再约别的'}
 RESP_HAS_FIT_PARTNER = {'code': 1205, 'errMsg': '已经有待确认或在一起的见面，不能再约或再选合适'}

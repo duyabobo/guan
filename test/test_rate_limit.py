@@ -6,7 +6,13 @@ import pytest
 
 from ral import passport
 from util.auth import Checker
-from util.errors import RateLimitExceeded, ReplayDetected, RuntimeIdentityMissing, SignatureInvalid
+from util.errors import (
+    DebounceRejected,
+    RateLimitExceeded,
+    ReplayDetected,
+    RuntimeIdentityMissing,
+    SignatureInvalid,
+)
 from util.redis_conn import redisConn
 
 
@@ -48,11 +54,32 @@ def test_replay_of_same_request_seq_is_rejected():
     passport.checkUnique('token-e', 'seq-1')
 
 
-def _handler(access_token='', sign='', passport_id=0, secret=''):
+def test_button_debounce_blocks_same_write_within_window():
+    passport.checkButtonDebounce('tok-btn', 'PUT', '/guan_info')
+    with pytest.raises(DebounceRejected):
+        passport.checkButtonDebounce('tok-btn', 'PUT', '/guan_info')
+
+
+def test_button_debounce_allows_get_and_other_subjects_or_paths():
+    passport.checkButtonDebounce('tok-btn', 'PUT', '/guan_info')
+    passport.checkButtonDebounce('tok-btn', 'GET', '/guan_info')
+    passport.checkButtonDebounce('tok-other', 'PUT', '/guan_info')
+    passport.checkButtonDebounce('tok-btn', 'PUT', '/meet_result')
+    passport.checkButtonDebounce('tok-btn', 'POST', '/phone')
+
+
+def test_button_debounce_key_uses_milliseconds_ttl():
+    passport.checkButtonDebounce('tok-ttl', 'POST', '/login')
+    keys = redisConn.keys('btn_debounce:tok-ttl:POST:/login')
+    assert keys
+    assert 0 < redisConn.pttl(keys[0]) <= passport.BUTTON_DEBOUNCE_MS
+
+
+def _handler(access_token='', sign='', passport_id=0, secret='', method='GET', path='/guanguan'):
     handler = MagicMock()
     handler.request.remote_ip = '9.9.9.9'
-    handler.request.path = '/guanguan'
-    handler.request.method = 'GET'
+    handler.request.path = path
+    handler.request.method = method
     handler.request.query = ''
     handler.request.body = b''
     handler.request.headers = {}
@@ -62,6 +89,26 @@ def _handler(access_token='', sign='', passport_id=0, secret=''):
     handler.sign = sign
     handler.currentPassport = {'id': passport_id, 'secret': secret}
     return handler
+
+
+def test_checker_applies_button_debounce_before_login_skip():
+    """登录跳过签名，但仍要拦住按钮连点。"""
+    Checker(_handler(access_token='tok-login', method='POST', path='/login')).check()
+    with pytest.raises(DebounceRejected):
+        Checker(_handler(access_token='tok-login', method='POST', path='/login')).check()
+
+
+def test_reject_response_debounce_does_not_count_as_fail(monkeypatch):
+    from util.const.response import RESP_TOO_FREQUENT
+    from util import monitor
+
+    monkeypatch.setattr(monitor, 'httpReturn', lambda handler, response, err=None: response)
+    handler = _handler(access_token='tok', method='PUT', path='/guan_info')
+    checker = Checker(handler)
+    checker.fail = MagicMock()
+    returned = monitor._reject_response(handler, checker, DebounceRejected('button debounce'))
+    assert returned.msg == RESP_TOO_FREQUENT
+    checker.fail.assert_not_called()
 
 
 def test_checker_counts_by_access_token_not_shared_empty_key():

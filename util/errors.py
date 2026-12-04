@@ -19,6 +19,10 @@ class RateLimitExceeded(RequestRejected):
     """同一 IP 或同一令牌在窗口内请求过于频繁。"""
 
 
+class DebounceRejected(RequestRejected):
+    """同一写接口在短窗内重复提交（按钮连点）。"""
+
+
 class RuntimeIdentityMissing(RequestRejected):
     """Redis 里找不到这个人的运行时身份密钥，需要重新登录。"""
 

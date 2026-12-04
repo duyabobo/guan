@@ -7,7 +7,7 @@ import time
 
 from util.const.identity import RUNTIME_UNION_TTL_SEC, SESSION_KEY_PREFIX
 from util.encode import generate_secret
-from util.errors import RateLimitExceeded, ReplayDetected
+from util.errors import DebounceRejected, RateLimitExceeded, ReplayDetected
 from util.redis_conn import decode_redis_value, redisConn
 from util.session_payload import session_payload
 
@@ -17,11 +17,15 @@ UNIQUE_EXP_KEY = 'unique:{accessToken}:{exp}'
 # 限频按固定窗口计数：窗口编号写进键里，窗口换了键自然换，不依赖"有没有设上过期"
 FAILED_CNT_KEY = 'failed_cnt:{remote_ip}:{window}'
 SUCCESS_CNT_KEY = 'success_cnt:{accessToken}:{window}'
+BUTTON_DEBOUNCE_KEY = 'btn_debounce:{subject}:{method}:{path}'
 RATE_WINDOW_SEC = 60
 RATE_KEY_TTL_SEC = RATE_WINDOW_SEC * 2
 UNIQUE_REQUEST_TTL_SEC = 60
+# 按钮写接口短窗：覆盖前端连点与双请求同时在途；比前端 500ms 略长
+BUTTON_DEBOUNCE_MS = 1000
 FAILED_CNT_LIMIT_ONE_MINUTE = 60
 SUCCESS_CNT_LIMIT_ONE_MINUTE = 300
+WRITE_METHODS = frozenset({'POST', 'PUT', 'DELETE', 'PATCH'})
 
 
 def getLoginKey(accessToken):
@@ -84,6 +88,21 @@ def checkUnique(accessToken, requestSeq):
     key = UNIQUE_EXP_KEY.format(accessToken=accessToken, exp=requestSeq)
     if not redisConn.set(key, 1, nx=True, ex=UNIQUE_REQUEST_TTL_SEC):
         raise ReplayDetected('request seq reused')
+
+
+def checkButtonDebounce(subject, method, path):
+    """写接口按钮防抖：同一主体对同一 path+method 短窗内只放行第一次。"""
+    method_name = (method or '').upper()
+    if method_name not in WRITE_METHODS:
+        return
+    key = BUTTON_DEBOUNCE_KEY.format(
+        subject=subject or 'anonymous',
+        method=method_name,
+        path=path or '',
+    )
+    if not redisConn.set(key, 1, nx=True, px=BUTTON_DEBOUNCE_MS):
+        logger.info("写接口防抖命中 subject=%s method=%s path=%s", subject, method_name, path)
+        raise DebounceRejected('button debounce')
 
 
 def _window_key(template, **fields):
