@@ -155,6 +155,13 @@ def test_notice_batch_splits_at_aliyun_limit():
     first = opened.call_args_list[0].args[0]
     assert first.get_header('X-acs-action') == ACTION_BATCH
     assert 'SMS_NOTICE' in first.full_url
+    params = _decoded_template_param_json(first.full_url)
+    assert params[0] == {
+        'when': '11月07日 10:00',
+        'place': '星巴克中关村店',
+        'note': '你好老板，我十点约了人',
+    }
+    assert 'title' not in params[0]
 
 
 def test_failed_batch_does_not_drop_the_next_batch():
@@ -172,12 +179,17 @@ def test_failed_batch_does_not_drop_the_next_batch():
 def test_blank_phone_is_not_sent():
     with _sms_env():
         with patch('util.aliyun_sms.urlopen') as opened:
-            assert send_notices([{'phone': '', 'title': 'a', 'when': 'b', 'note': 'c'}]) == []
+            assert send_notices([{'phone': '', 'when': 'a', 'place': 'b', 'note': 'c'}]) == []
         opened.assert_not_called()
 
 
 def _notice(phone):
-    return {'phone': phone, 'title': '见面时间快到了', 'when': '11月07日 10:00', 'note': '你好老板，我十点约了人'}
+    return {
+        'phone': phone,
+        'when': '11月07日 10:00',
+        'place': '星巴克中关村店',
+        'note': '你好老板，我十点约了人',
+    }
 
 
 def _ok():
@@ -187,4 +199,10 @@ def _ok():
 def _decoded_template_param(url):
     from urllib.parse import parse_qs, urlsplit
     values = parse_qs(urlsplit(url).query)['TemplateParam']
+    return json.loads(values[0])
+
+
+def _decoded_template_param_json(url):
+    from urllib.parse import parse_qs, urlsplit
+    values = parse_qs(urlsplit(url).query)['TemplateParamJson']
     return json.loads(values[0])

@@ -25,8 +25,8 @@ SMS_BATCH_LIMIT = 100
 SMS_HTTP_TIMEOUT_SEC = 5
 EMPTY_PAYLOAD_HASH = hashlib.sha256(b'').hexdigest()
 PARAM_CODE = 'code'
-PARAM_TITLE = 'title'
 PARAM_WHEN = 'when'
+PARAM_PLACE = 'place'
 PARAM_NOTE = 'note'
 _SECTION = 'aliyun_sms'
 _KEY_ID = 'aliyun_sms_access_key_id'
@@ -122,7 +122,7 @@ def _send_chunk(chunk, sign_name, template):
         'SignNameJson': _json([sign_name] * len(chunk)),
         'TemplateCode': template,
         'TemplateParamJson': _json([
-            {PARAM_TITLE: item['title'], PARAM_WHEN: item['when'], PARAM_NOTE: item['note']}
+            {PARAM_WHEN: item['when'], PARAM_PLACE: item['place'], PARAM_NOTE: item['note']}
             for item in chunk
         ]),
     }

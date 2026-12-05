@@ -77,18 +77,18 @@ def boss_greeting(start_time):
 NOTICE_SMS_CLOCK = '%m月%d日 %H:%M'
 
 
-def notice_sms_parts(scene, start_time, note=''):
-    """通知短信的三个模板变量：标题、钟点、附言。"""
-    title, default_note = NOTICE_TEXT.get(scene, ('', ''))
+def notice_sms_parts(scene, start_time, note='', place=''):
+    """通知短信三个模板变量：时间、地点、附言。"""
+    _, default_note = NOTICE_TEXT.get(scene, ('', ''))
     shown = _sms_note(scene, start_time, note, default_note)
     clock = start_time.strftime(NOTICE_SMS_CLOCK) if start_time else ''
-    return title, clock, shown
+    return clock, place or '', shown
 
 
-def notice_sms_text(scene, start_time, note=''):
-    """短信正文。快到和到达这两条用和老板打招呼的句子。"""
-    title, clock, shown = notice_sms_parts(scene, start_time, note)
-    return '关关雎鸠：%s。%s。%s' % (title, clock, shown)
+def notice_sms_text(scene, start_time, note='', place=''):
+    """与阿里云通知模板一致的正文。快到和到达用和老板打招呼的句子。"""
+    when, place, note = notice_sms_parts(scene, start_time, note, place)
+    return '您参加的%s，%s的线下活动，%s' % (when, place, note)
 
 
 def _sms_note(scene, start_time, note, default_note):

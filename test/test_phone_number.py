@@ -62,14 +62,15 @@ def test_phone_body_log_keeps_length_only():
 def test_sms_meet_soon_uses_boss_greeting():
     ten = datetime.datetime(2026, 10, 24, 10, 0)
     half = datetime.datetime(2026, 10, 24, 10, 30)
-    assert '你好老板，我十点约了人' in notice_sms_text(SCENE_MEET_SOON, ten)
-    assert '你好老板，我十点半约了人' in notice_sms_text(SCENE_MEET_SOON, half)
+    assert '你好老板，我十点约了人' in notice_sms_text(SCENE_MEET_SOON, ten, place='星巴克')
+    assert '你好老板，我十点半约了人' in notice_sms_text(SCENE_MEET_SOON, half, place='星巴克')
 
 
 def test_sms_arrive_uses_boss_greeting():
     start = datetime.datetime(2026, 10, 24, 10, 0)
-    text = notice_sms_text(SCENE_MEET_ARRIVE, start)
-    assert '请到达约定地点' in text
+    text = notice_sms_text(SCENE_MEET_ARRIVE, start, place='星巴克中关村店')
+    assert '10月24日 10:00' in text
+    assert '星巴克中关村店' in text
     assert '你好老板，我十点约了人' in text
     assert '定金' not in text
 
