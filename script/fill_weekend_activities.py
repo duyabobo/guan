@@ -2,8 +2,8 @@
 # -*- coding: utf-8 -*-
 """每天按 address 表补周末上午活动。
 
-每次只补「下一周六」9:00 到 12:00（含 12:00），每半小时一场。
-本周六上午已全部过点则补再下一个周六。已有同地点同时段则跳过。
+时段由 weekend_slot_times（SUPPLY_HORIZON_DAYS 窗口内周六上午）算出；
+已有同地点同时段则跳过。
 供给对象：status 有效且 img_obj_name 落在品牌门店前缀下的地址（导入脚本写入）；
 不在此脚本配置品牌名单。顺带下线「活动点」上残留的空场次。
 """
@@ -77,10 +77,10 @@ def fill_weekend_activities(session, now=None):
     existing = _existing_keys(session, address_ids, slots)
     missing = activities_to_add(address_ids, slots, existing)
     _insert_activities(session, missing)
-    saturday = slots[0].date() if slots else None
+    saturdays = sorted({slot.date() for slot in slots})
     logger.info(
-        "周末活动供给完成 门店=%s 下一周六=%s 时段=%s 新场次=%s",
-        len(address_ids), saturday, len(slots), len(missing),
+        "周末活动供给完成 门店=%s 覆盖周六=%s 时段=%s 新场次=%s",
+        len(address_ids), saturdays, len(slots), len(missing),
     )
     return len(missing)
 

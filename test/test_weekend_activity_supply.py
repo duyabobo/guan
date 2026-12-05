@@ -9,6 +9,7 @@ from service.weekend_activity_supply import (
     SLOT_CLOCKS,
     SLOT_END_HOUR,
     SLOT_START_HOUR,
+    SUPPLY_HORIZON_DAYS,
     activities_to_add,
     next_saturday_date,
     weekend_slot_times,
@@ -41,21 +42,37 @@ def test_weekday_targets_coming_saturday():
     assert len(slots) == len(SLOT_CLOCKS)
 
 
-def test_saturday_morning_only_fills_today_saturday():
+def test_saturday_morning_covers_this_and_next_saturday():
     now = _at(SATURDAY, 8, 0)
     slots = weekend_slot_times(now)
+    assert {slot.date() for slot in slots} == {SATURDAY, NEXT_SATURDAY}
     assert slots[0] == _at(SATURDAY, 9, 0)
-    assert slots[-1] == _at(SATURDAY, 12, 0)
-    assert {slot.date() for slot in slots} == {SATURDAY}
-    assert len(slots) == len(SLOT_CLOCKS)
+    assert slots[len(SLOT_CLOCKS) - 1] == _at(SATURDAY, 12, 0)
+    assert slots[len(SLOT_CLOCKS)] == _at(NEXT_SATURDAY, 9, 0)
+    assert slots[-1] == _at(NEXT_SATURDAY, 12, 0)
+    assert len(slots) == 2 * len(SLOT_CLOCKS)
     assert all(slot.weekday() == SATURDAY_WEEKDAY for slot in slots)
 
 
-def test_slot_equal_to_now_is_left_out_and_past_saturday_rolls_forward():
+def test_friday_covers_this_and_next_saturday_within_horizon():
+    friday = _at(datetime.date(2026, 11, 13), 10, 0)
+    assert friday.date() + datetime.timedelta(days=SUPPLY_HORIZON_DAYS) >= NEXT_SATURDAY
+    slots = weekend_slot_times(friday)
+    assert {slot.date() for slot in slots} == {SATURDAY, NEXT_SATURDAY}
+
+
+def test_thursday_does_not_reach_next_saturday():
+    thursday = _at(datetime.date(2026, 11, 12), 10, 0)
+    assert thursday.date() + datetime.timedelta(days=SUPPLY_HORIZON_DAYS) < NEXT_SATURDAY
+    slots = weekend_slot_times(thursday)
+    assert {slot.date() for slot in slots} == {SATURDAY}
+
+
+def test_slot_equal_to_now_is_left_out_and_past_saturday_keeps_next():
     at_nine = weekend_slot_times(_at(SATURDAY, 9, 0))
     assert _at(SATURDAY, 9, 0) not in at_nine
     assert _at(SATURDAY, 9, 30) in at_nine
-    assert all(slot.date() == SATURDAY for slot in at_nine)
+    assert NEXT_SATURDAY in {slot.date() for slot in at_nine}
 
     before_noon = weekend_slot_times(
         _at(SATURDAY, SLOT_END_HOUR) - datetime.timedelta(minutes=1),
@@ -69,11 +86,11 @@ def test_slot_equal_to_now_is_left_out_and_past_saturday_rolls_forward():
     assert at_noon[-1] == _at(NEXT_SATURDAY, 12, 0)
 
 
-def test_friday_night_fills_tomorrow_saturday():
+def test_friday_night_fills_tomorrow_and_next_saturday():
     friday_night = _at(datetime.date(2026, 11, 13), 23, 0)
     slots = weekend_slot_times(friday_night)
     assert _at(SATURDAY, 12, 0) in slots
-    assert all(slot.date() == SATURDAY for slot in slots)
+    assert {slot.date() for slot in slots} == {SATURDAY, NEXT_SATURDAY}
 
 
 def test_next_saturday_date_includes_today_when_saturday():

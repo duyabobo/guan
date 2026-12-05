@@ -2,7 +2,8 @@
 # -*- coding: utf-8 -*-
 """算出各大城市要补的周末上午场次。不访问数据库。
 
-每次只针对「下一周六」：若本周六上午还有未开始场次则用本周六，否则用再下一个周六。
+补 SUPPLY_HORIZON_DAYS 窗口内所有尚未开始的周六上午场次。
+周五、周六上午就能带上下一个周六，避免本周六下午过后列表空窗。
 """
 import datetime
 
@@ -14,6 +15,8 @@ SLOT_END_HOUR = 12
 SLOT_STEP_MINUTES = 30
 SATURDAY = 5
 DAYS_PER_WEEK = 7
+# today + N；取 8 时周五起能装下「本周六 + 下周六」。
+SUPPLY_HORIZON_DAYS = 8
 
 
 def slot_clocks():
@@ -36,13 +39,14 @@ def next_saturday_date(day):
 
 
 def weekend_slot_times(now):
-    """下一周六上午尚未开始的场次。"""
+    """SUPPLY_HORIZON_DAYS 天内、尚未开始的周六上午场次。"""
+    last_day = now.date() + datetime.timedelta(days=SUPPLY_HORIZON_DAYS)
     saturday = next_saturday_date(now.date())
-    slots = _future_clocks_on_day(saturday, now)
-    if slots:
-        return slots
-    saturday = saturday + datetime.timedelta(days=DAYS_PER_WEEK)
-    return _future_clocks_on_day(saturday, now)
+    slots = []
+    while saturday <= last_day:
+        slots.extend(_future_clocks_on_day(saturday, now))
+        saturday = saturday + datetime.timedelta(days=DAYS_PER_WEEK)
+    return slots
 
 
 def activities_to_add(address_ids, slots, existing_keys):
