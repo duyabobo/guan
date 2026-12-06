@@ -23,10 +23,7 @@ def phone_gate_copy():
     return {
         "phoneGateTitle": "绑定手机号",
         "phonePlaceholder": "手机号",
-        "codePlaceholder": "验证码",
         "sendCodeButton": "获取验证码",
-        "phoneGateButton": "完成",
-        "phoneGateLater": "先看看",
         "phoneDigitCount": PHONE_DIGIT_COUNT,
         "codeLength": PHONE_CODE_LENGTH,
     }

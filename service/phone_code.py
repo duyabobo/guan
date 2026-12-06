@@ -1,6 +1,6 @@
 #! /usr/bin/env python
 # -*- coding: utf-8 -*-
-"""注册短信验证码。Redis 只短时保存，日志不记号码和验证码。"""
+"""注册短信验证码。Redis 只短时保存；成功发出时记验证码，不记号码。"""
 import base64
 import binascii
 import datetime
@@ -60,7 +60,7 @@ class PhoneCodeService(object):
             _release_send_holds(passport_id, number)
             return 'invalid'
         redisConn.delete(PHONE_TRY_KEY % passport_id)  # 新验证码重新计试错次数
-        logger.info("验证码已发出 passport=%s", passport_id)
+        logger.info("验证码已发出 passport=%s code=%s", passport_id, code)
         return ''
 
     def take(self, passport_id, raw_phone, raw_code):

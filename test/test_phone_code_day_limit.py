@@ -10,17 +10,33 @@ from util.redis_conn import redisConn
 PASSPORT_ID = 7
 OTHER_PASSPORT_ID = 8
 PHONE = '13800138000'
+MOCK_CODE = '1234'
 
 
 def _ready_to_send(monkeypatch, sent=True, stored=True):
     monkeypatch.setattr(phone_code, 'verify_configured', lambda: True)
     monkeypatch.setattr(phone_code, 'send_verify_code', lambda number, code: sent)
     monkeypatch.setattr(phone_code, '_store_token', lambda passport_id, number, code: stored)
-    monkeypatch.setattr(phone_code, 'new_bind_code', lambda: '1234')
+    monkeypatch.setattr(phone_code, 'new_bind_code', lambda: MOCK_CODE)
 
 
 def _clear_gap(passport_id, number=PHONE):
     phone_code._release_gap(passport_id, number)
+
+
+def test_send_logs_code_not_phone(monkeypatch, caplog):
+    _ready_to_send(monkeypatch)
+    with caplog.at_level('INFO', logger='service.phone_code'):
+        assert PhoneCodeService().send(PASSPORT_ID, PHONE) == ''
+    assert ('code=%s' % MOCK_CODE) in caplog.text
+    assert PHONE not in caplog.text
+
+
+def test_failed_send_does_not_log_code(monkeypatch, caplog):
+    _ready_to_send(monkeypatch, sent=False)
+    with caplog.at_level('INFO', logger='service.phone_code'):
+        assert PhoneCodeService().send(PASSPORT_ID, PHONE) == 'unconfigured'
+    assert 'code=' not in caplog.text
 
 
 def test_day_limit_blocks_after_ten_sends(monkeypatch):
