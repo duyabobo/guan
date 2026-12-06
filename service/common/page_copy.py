@@ -21,7 +21,7 @@ def list_page_copy():
 
 def phone_gate_copy():
     return {
-        "phoneGateTitle": "绑定手机号",
+        "phoneGateTitle": "手机号验证",
         "phonePlaceholder": "手机号",
         "sendCodeButton": "获取验证码",
         "phoneDigitCount": PHONE_DIGIT_COUNT,
