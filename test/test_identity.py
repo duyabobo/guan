@@ -12,6 +12,7 @@ from service.identity.wechat_session import (
     WX_FAIL_CODE_INVALID,
     WX_FAIL_CODE_USED,
     WX_FAIL_ERRCODE,
+    WX_FAIL_NETWORK,
     WX_FAIL_NO_OPENID,
     WX_FAIL_RATE_LIMIT,
     interpret_wechat_session,
@@ -115,10 +116,12 @@ def test_login_maps_wechat_fail_to_specific_response():
         RESP_WX_BLOCKED,
         RESP_WX_CODE_INVALID,
         RESP_WX_CODE_USED,
+        RESP_WX_NETWORK,
         RESP_WX_RATE_LIMIT,
     )
 
     assert response_for_wx_fail(WX_FAIL_NO_OPENID) == RESP_WX_AUTH_FAILED
+    assert response_for_wx_fail(WX_FAIL_NETWORK) == RESP_WX_NETWORK
     assert response_for_wx_fail(WX_FAIL_CODE_USED) == RESP_WX_CODE_USED
     assert response_for_wx_fail(WX_FAIL_CODE_INVALID) == RESP_WX_CODE_INVALID
     assert response_for_wx_fail(WX_FAIL_RATE_LIMIT) == RESP_WX_RATE_LIMIT

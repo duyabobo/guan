@@ -4,7 +4,11 @@ import logging
 
 from tornado import gen
 
-from service.identity.wechat_session import WX_FAIL_INVALID, interpret_wechat_session
+from service.identity.wechat_session import (
+    WX_FAIL_INVALID,
+    WX_FAIL_NETWORK,
+    interpret_wechat_session,
+)
 from util.const.identity import PROVIDER_WECHAT
 from util.wx_mini import WxHelper
 
@@ -21,5 +25,8 @@ class WechatIdentityProvider(object):
             logger.warning("微信登录缺少 code")
             raise gen.Return((None, WX_FAIL_INVALID))
         payload = yield WxHelper().codeToSession(credential)
+        if payload is None:
+            logger.warning("微信登录网络失败，未拿到登录态")
+            raise gen.Return((None, WX_FAIL_NETWORK))
         assertion, fail_kind, _errcode = interpret_wechat_session(payload)
         raise gen.Return((assertion, fail_kind))

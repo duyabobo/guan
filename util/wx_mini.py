@@ -22,7 +22,8 @@ from util.const.mini_program import WX_MINIPROGRAM_CODE_TO_SESSION
 
 logger = logging.getLogger(__name__)
 
-CODE_TO_SESSION_TIMEOUT = 5
+# 机房到微信偶发偏慢；过短会连续 Timeout。小程序 LOGIN_REQUEST_TIMEOUT_MS 需略大于此值。
+CODE_TO_SESSION_TIMEOUT = 20
 WX_EXECUTOR_WORKERS = 4
 MAX_RACE_ADDRESSES = 4
 HTTPS_PORT = 443
@@ -98,7 +99,7 @@ class WxHelper(object):
                 "微信换登录态网络失败 err=%s cost=%.3f",
                 type(exc).__name__, time.time() - started,
             )
-            raise gen.Return({})
+            raise gen.Return(None)
         raise gen.Return(_decode_session_body(raw, time.time() - started))
 
 

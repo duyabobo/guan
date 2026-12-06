@@ -10,6 +10,7 @@ RESP_WX_CODE_USED = {'code': 1002, 'errMsg': '登录凭证已使用，请重试'
 RESP_WX_RATE_LIMIT = {'code': 1002, 'errMsg': '登录太频繁，请稍后再试'}
 RESP_WX_BLOCKED = {'code': 1002, 'errMsg': '当前账号暂不可登录'}
 RESP_WX_AUTH_FAILED = {'code': 1002, 'errMsg': '微信登录失败，请稍后重试'}
+RESP_WX_NETWORK = {'code': 1002, 'errMsg': '微信登录超时，请重试'}
 RESP_LOGIN_SAVE_FAILED = {'code': 1002, 'errMsg': '登录写入失败，请重试'}
 RESP_PARAM_INVALID = {'code': 1003, 'errMsg': '请求参数不正确'}
 RESP_VOICE_TEXT_MISSING = {'code': 1003, 'errMsg': 'voiceText 不能为空'}

@@ -189,7 +189,7 @@ def test_code_to_session_hard_timeout_when_executor_hangs(monkeypatch):
     monkeypatch.setattr(wx_mini, '_fetch_session', hang)
     started = time.time()
     payload = IOLoop.current().run_sync(lambda: helper.codeToSession('js-code'))
-    assert payload == {}
+    assert payload is None
     assert time.time() - started < 1.0
 
 

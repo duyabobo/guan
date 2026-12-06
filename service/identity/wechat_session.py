@@ -9,6 +9,7 @@ logger = logging.getLogger(__name__)
 
 WX_FAIL_INVALID = 'invalid'
 WX_FAIL_NO_OPENID = 'no_openid'
+WX_FAIL_NETWORK = 'network'
 WX_FAIL_CODE_USED = 'code_used'
 WX_FAIL_CODE_INVALID = 'code_invalid'
 WX_FAIL_RATE_LIMIT = 'rate_limit'
