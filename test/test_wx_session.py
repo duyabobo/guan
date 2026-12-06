@@ -105,9 +105,22 @@ def test_per_address_timeout_is_capped(monkeypatch):
 
     monkeypatch.setattr(wx_mini, '_addresses_for', lambda host, deadline: ['1.1.1.1'])
     monkeypatch.setattr(wx_mini, '_request_one', request_one)
-    assert wx_mini._fetch_session('/sns/jscode2session', 10) == b'{"openid":"o"}'
-    assert len(seen) == 1
-    assert seen[0] <= wx_mini.PER_ADDRESS_TIMEOUT
+    overall_budget = wx_mini.PER_ADDRESS_TIMEOUT * 5
+    assert wx_mini._fetch_session('/sns/jscode2session', overall_budget) == b'{"openid":"o"}'
+    assert seen == [wx_mini.PER_ADDRESS_TIMEOUT]
+
+
+def test_address_resolve_budget_is_capped(monkeypatch):
+    seen = []
+
+    def resolve(host, budget):
+        seen.append(budget)
+        return ['8.8.8.8']
+
+    monkeypatch.setattr(wx_mini, '_resolve_ipv4', resolve)
+    deadline = time.time() + wx_mini.CODE_TO_SESSION_TIMEOUT
+    assert wx_mini._addresses_for(wx_mini.WX_API_HOST, deadline) == ['8.8.8.8']
+    assert seen == [wx_mini.DNS_RESOLVE_BUDGET]
 
 
 def test_fetch_without_address(monkeypatch):
@@ -157,6 +170,28 @@ def test_working_address_is_remembered(monkeypatch):
     monkeypatch.setattr(wx_mini, '_request_one', request_one)
     assert wx_mini._fetch_session('/sns/jscode2session', 5) == b'{}'
     assert wx_mini._preferred_address[wx_mini.WX_API_HOST] == '2.2.2.2'
+
+
+def test_failed_address_is_demoted_for_next_attempt(monkeypatch):
+    wx_mini._store_addresses(wx_mini.WX_API_HOST, ['1.1.1.1', '2.2.2.2'], time.time())
+    wx_mini._preferred_address[wx_mini.WX_API_HOST] = '1.1.1.1'
+    calls = []
+
+    def request_one(ip, path, timeout):
+        calls.append(ip)
+        if ip == '1.1.1.1':
+            raise socket.timeout()
+        return b'{"openid":"o"}'
+
+    monkeypatch.setattr(wx_mini, '_request_one', request_one)
+    assert wx_mini._fetch_session('/sns/jscode2session', 5) == b'{"openid":"o"}'
+    assert calls == ['1.1.1.1', '2.2.2.2']
+    assert wx_mini._preferred_address[wx_mini.WX_API_HOST] == '2.2.2.2'
+    assert wx_mini._cached_addresses(wx_mini.WX_API_HOST, time.time())[0] == '2.2.2.2'
+
+
+def test_executor_requires_native_queue():
+    wx_mini._require_native_queue()
 
 
 def test_blackhole_connect_returns_within_timeout():

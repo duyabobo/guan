@@ -5,7 +5,6 @@ import logging
 import tornado.httpserver
 import tornado.ioloop
 import tornado.web
-from gevent import monkey
 
 import util.config
 from service.sensitive.legacy_seal import seal_legacy_plaintext
@@ -13,8 +12,10 @@ from urls import handlers
 from util.const.notice import ONLINE_SERVER
 from util.https_cert import build_ssl_options
 
-# tornado 支持 https，如果要使用 gevent，需要 patch_all 的时候，把 ssl 设置为 False
-monkey.patch_all(ssl=False, thread=False, socket=False)
+# 不要 gevent.monkey.patch_all。
+# thread=False 时默认仍会 patch queue；ThreadPoolExecutor 工作线程在
+# gevent.SimpleQueue.get 上 LoopExit 直接退出，池被掏空后微信换码任务排队空转，
+# 表现为登录卡满超时且没有任何「已解析/已连通」日志。
 
 logging.basicConfig(
     level=logging.INFO,

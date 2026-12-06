@@ -3,6 +3,7 @@
 import http.client
 import json
 import logging
+import queue
 import random
 import socket
 import ssl
@@ -26,10 +27,24 @@ logger = logging.getLogger(__name__)
 CODE_TO_SESSION_TIMEOUT = 4
 # 单地址封顶，避免一个黑洞 IP 吃完整段预算，留时间试下一个。
 PER_ADDRESS_TIMEOUT = 2
+# 解析预算单独封顶，避免冷启动 DNS 把换码时间吃光。
+DNS_RESOLVE_BUDGET = 1
 WX_EXECUTOR_WORKERS = 4
 MAX_ADDRESS_TRIES = 4
 HTTPS_PORT = 443
 HTTP_STATUS_OK = 200
+
+
+def _require_native_queue():
+    """gevent patch 过的 SimpleQueue 会在真实工作线程里 LoopExit，直接毒死线程池。"""
+    module_name = getattr(queue.SimpleQueue, '__module__', '') or ''
+    if module_name.startswith('gevent'):
+        raise RuntimeError(
+            'queue.SimpleQueue is gevent-patched; ThreadPoolExecutor workers will die'
+        )
+
+
+_require_native_queue()
 _WX_EXECUTOR = ThreadPoolExecutor(
     max_workers=WX_EXECUTOR_WORKERS, thread_name_prefix='wx_session',
 )
@@ -170,6 +185,7 @@ def _request_until(addresses, path, deadline):
             payload = _request_one(ip, path, min(remaining, PER_ADDRESS_TIMEOUT))
         except (TimeoutError, socket.timeout, OSError, http.client.HTTPException) as exc:
             last_error = exc
+            _note_address_failure(WX_API_HOST, ip)
             logger.warning("微信地址连接失败 ip=%s err=%s", ip, type(exc).__name__)
             continue
         _remember_address(WX_API_HOST, ip)
@@ -194,6 +210,21 @@ def _remember_address(host, ip):
     _preferred_address[host] = ip
 
 
+def _note_address_failure(host, ip):
+    """失败地址立刻降权，避免下一次登录继续先打同一个黑洞 IP。"""
+    if _preferred_address.get(host) == ip:
+        _preferred_address.pop(host, None)
+    item = _address_cache.get(host)
+    if not item:
+        return
+    expire_at, addresses = item
+    if ip not in addresses or len(addresses) <= 1:
+        return
+    rotated = [addr for addr in addresses if addr != ip]
+    rotated.append(ip)
+    _address_cache[host] = (expire_at, rotated)
+
+
 def _addresses_for(host, deadline):
     cached = _cached_addresses(host, time.time())
     if cached:
@@ -201,7 +232,7 @@ def _addresses_for(host, deadline):
     remaining = deadline - time.time()
     if remaining <= 0:
         return []
-    found = _resolve_ipv4(host, remaining)
+    found = _resolve_ipv4(host, min(remaining, DNS_RESOLVE_BUDGET))
     if found:
         _store_addresses(host, found, time.time())
         logger.info("微信地址已解析 count=%s", len(found))
