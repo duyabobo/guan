@@ -83,11 +83,9 @@ def test_parse_rejects_bad_packet():
 
 def test_second_address_is_used_when_first_times_out(monkeypatch):
     calls = []
-    both_started = threading.Barrier(2)
 
     def request_one(ip, path, timeout):
         calls.append(ip)
-        both_started.wait(1)
         if ip == '1.1.1.1':
             raise socket.timeout()
         return b'{"openid":"o"}'
@@ -95,7 +93,7 @@ def test_second_address_is_used_when_first_times_out(monkeypatch):
     monkeypatch.setattr(wx_mini, '_addresses_for', lambda host, deadline: ['1.1.1.1', '2.2.2.2'])
     monkeypatch.setattr(wx_mini, '_request_one', request_one)
     assert wx_mini._fetch_session('/sns/jscode2session', wx_mini.CODE_TO_SESSION_TIMEOUT) == b'{"openid":"o"}'
-    assert set(calls) == {'1.1.1.1', '2.2.2.2'}
+    assert calls == ['1.1.1.1', '2.2.2.2']
 
 
 def test_fetch_without_address(monkeypatch):
@@ -104,36 +102,26 @@ def test_fetch_without_address(monkeypatch):
         wx_mini._fetch_session('/sns/jscode2session', _RESOLVE_BUDGET)
 
 
-def test_slow_address_does_not_hold_login(monkeypatch):
-    release = threading.Event()
-
-    def request_one(ip, path, timeout):
-        if ip != '3.3.3.3':
-            release.wait(2)
-            raise socket.timeout()
-        return b'{"openid":"o"}'
-
-    monkeypatch.setattr(
-        wx_mini, '_addresses_for',
-        lambda host, deadline: ['1.1.1.1', '2.2.2.2', '3.3.3.3'])
-    monkeypatch.setattr(wx_mini, '_request_one', request_one)
-    started = time.time()
-    try:
-        assert wx_mini._fetch_session('/sns/jscode2session', 5) == b'{"openid":"o"}'
-        assert time.time() - started < 0.5
-    finally:
-        release.set()
-    assert wx_mini._preferred_address[wx_mini.WX_API_HOST] == '3.3.3.3'
-
-
-def test_race_stops_at_address_cap(monkeypatch):
+def test_code_is_not_sent_to_second_ip_after_http_success(monkeypatch):
+    """业务错误也算拿到响应，不能再拿同一 code 打下一个 IP。"""
     calls = []
-    seen = threading.Event()
 
     def request_one(ip, path, timeout):
         calls.append(ip)
-        if len(calls) >= wx_mini.MAX_RACE_ADDRESSES:
-            seen.set()
+        return b'{"errcode":40163,"errmsg":"code been used"}'
+
+    monkeypatch.setattr(wx_mini, '_addresses_for', lambda host, deadline: ['1.1.1.1', '2.2.2.2'])
+    monkeypatch.setattr(wx_mini, '_request_one', request_one)
+    assert wx_mini._fetch_session('/sns/jscode2session', 5) == b'{"errcode":40163,"errmsg":"code been used"}'
+    assert calls == ['1.1.1.1']
+    assert wx_mini._preferred_address[wx_mini.WX_API_HOST] == '1.1.1.1'
+
+
+def test_address_tries_stop_at_cap(monkeypatch):
+    calls = []
+
+    def request_one(ip, path, timeout):
+        calls.append(ip)
         raise socket.timeout()
 
     monkeypatch.setattr(
@@ -142,8 +130,7 @@ def test_race_stops_at_address_cap(monkeypatch):
     monkeypatch.setattr(wx_mini, '_request_one', request_one)
     with pytest.raises(socket.timeout):
         wx_mini._fetch_session('/sns/jscode2session', 5)
-    assert seen.wait(1)
-    assert set(calls) == {'1.1.1.1', '2.2.2.2', '3.3.3.3', '4.4.4.4'}
+    assert calls == ['1.1.1.1', '2.2.2.2', '3.3.3.3', '4.4.4.4']
 
 
 def test_working_address_is_remembered(monkeypatch):

@@ -7,7 +7,6 @@ import random
 import socket
 import ssl
 import struct
-import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
@@ -25,7 +24,7 @@ logger = logging.getLogger(__name__)
 # 机房到微信偶发偏慢；过短会连续 Timeout。小程序 LOGIN_REQUEST_TIMEOUT_MS 需略大于此值。
 CODE_TO_SESSION_TIMEOUT = 20
 WX_EXECUTOR_WORKERS = 4
-MAX_RACE_ADDRESSES = 4
+MAX_ADDRESS_TRIES = 4
 HTTPS_PORT = 443
 HTTP_STATUS_OK = 200
 _WX_EXECUTOR = ThreadPoolExecutor(
@@ -65,7 +64,7 @@ class WxHelper(object):
 
     @gen.coroutine
     def codeToSession(self, js_code):
-        """向微信换登录态。几个地址一起问，先返回的那个生效。"""
+        """向微信换登录态。js_code 只能用一次，按地址依次请求。"""
         if not js_code:
             logger.warning("微信 code 为空")
             raise gen.Return({})
@@ -155,11 +154,28 @@ def _fetch_session(path, timeout):
 
 
 def _request_until(addresses, path, deadline):
-    remaining = deadline - time.time()
+    """js_code 只能用一次，按地址依次请求；只有网络失败才换下一个 IP。"""
     candidates = _attempt_addresses(addresses)
-    if remaining <= 0 or not candidates:
+    if not candidates:
         raise TimeoutError('wechat connect timed out')
-    return _first_response(candidates, path, remaining)
+    last_error = None
+    for ip in candidates:
+        remaining = deadline - time.time()
+        if remaining <= 0:
+            break
+        try:
+            payload = _request_one(ip, path, remaining)
+        except (TimeoutError, socket.timeout, OSError, http.client.HTTPException) as exc:
+            last_error = exc
+            logger.warning("微信地址连接失败 ip=%s err=%s", ip, type(exc).__name__)
+            continue
+        _remember_address(WX_API_HOST, ip)
+        logger.info("微信地址已连通 ip=%s", ip)
+        return payload
+    _drop_address_cache(WX_API_HOST)
+    if last_error:
+        raise last_error
+    raise TimeoutError('wechat connect timed out')
 
 
 def _attempt_addresses(addresses):
@@ -168,58 +184,7 @@ def _attempt_addresses(addresses):
     if preferred in ordered:
         ordered.remove(preferred)
         ordered.insert(0, preferred)
-    return ordered[:MAX_RACE_ADDRESSES]
-
-
-def _first_response(addresses, path, timeout):
-    """同时问这些地址。先拿到响应的那个生效，没通的地址不能把登录拖住。"""
-    state = {'left': len(addresses)}
-    lock = threading.Lock()
-    finished = threading.Event()
-    for ip in addresses:
-        threading.Thread(
-            target=_attempt_address,
-            args=(ip, path, timeout, state, lock, finished),
-            daemon=True,
-        ).start()
-    if not finished.wait(timeout):
-        _drop_address_cache(WX_API_HOST)
-        raise TimeoutError('wechat connect timed out')
-    with lock:
-        payload = state.get('payload')
-        ip = state.get('ip')
-        error = state.get('error')
-    if payload is not None:
-        _remember_address(WX_API_HOST, ip)
-        logger.info("微信地址已连通 ip=%s", ip)
-        return payload
-    _drop_address_cache(WX_API_HOST)
-    if error:
-        raise error
-    raise TimeoutError('wechat connect timed out')
-
-
-def _attempt_address(ip, path, timeout, state, lock, finished):
-    payload = None
-    error = None
-    try:
-        payload = _request_one(ip, path, timeout)
-    except (TimeoutError, socket.timeout, OSError, http.client.HTTPException) as exc:
-        error = exc
-        logger.warning("微信地址连接失败 ip=%s err=%s", ip, type(exc).__name__)
-    with lock:
-        _record_attempt(state, ip, payload, error, finished)
-
-
-def _record_attempt(state, ip, payload, error, finished):
-    state['left'] -= 1
-    if payload is not None and 'payload' not in state:
-        state['payload'] = payload
-        state['ip'] = ip
-    elif error is not None and 'error' not in state:
-        state['error'] = error
-    if 'payload' in state or state['left'] <= 0:
-        finished.set()
+    return ordered[:MAX_ADDRESS_TRIES]
 
 
 def _remember_address(host, ip):
