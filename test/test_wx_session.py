@@ -96,6 +96,20 @@ def test_second_address_is_used_when_first_times_out(monkeypatch):
     assert calls == ['1.1.1.1', '2.2.2.2']
 
 
+def test_per_address_timeout_is_capped(monkeypatch):
+    seen = []
+
+    def request_one(ip, path, timeout):
+        seen.append(timeout)
+        return b'{"openid":"o"}'
+
+    monkeypatch.setattr(wx_mini, '_addresses_for', lambda host, deadline: ['1.1.1.1'])
+    monkeypatch.setattr(wx_mini, '_request_one', request_one)
+    assert wx_mini._fetch_session('/sns/jscode2session', 10) == b'{"openid":"o"}'
+    assert len(seen) == 1
+    assert seen[0] <= wx_mini.PER_ADDRESS_TIMEOUT
+
+
 def test_fetch_without_address(monkeypatch):
     monkeypatch.setattr(wx_mini, '_addresses_for', lambda host, deadline: [])
     with pytest.raises(socket.gaierror):

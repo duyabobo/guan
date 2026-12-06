@@ -21,8 +21,11 @@ from util.const.mini_program import WX_MINIPROGRAM_CODE_TO_SESSION
 
 logger = logging.getLogger(__name__)
 
-# 机房到微信偶发偏慢；过短会连续 Timeout。小程序 LOGIN_REQUEST_TIMEOUT_MS 需略大于此值。
-CODE_TO_SESSION_TIMEOUT = 20
+# 正常换码约亚秒级。总预算压短，卡死时尽快失败让客户端换 code 重试。
+# 小程序 LOGIN_REQUEST_TIMEOUT_MS 需略大于此值。
+CODE_TO_SESSION_TIMEOUT = 4
+# 单地址封顶，避免一个黑洞 IP 吃完整段预算，留时间试下一个。
+PER_ADDRESS_TIMEOUT = 2
 WX_EXECUTOR_WORKERS = 4
 MAX_ADDRESS_TRIES = 4
 HTTPS_PORT = 443
@@ -164,7 +167,7 @@ def _request_until(addresses, path, deadline):
         if remaining <= 0:
             break
         try:
-            payload = _request_one(ip, path, remaining)
+            payload = _request_one(ip, path, min(remaining, PER_ADDRESS_TIMEOUT))
         except (TimeoutError, socket.timeout, OSError, http.client.HTTPException) as exc:
             last_error = exc
             logger.warning("微信地址连接失败 ip=%s err=%s", ip, type(exc).__name__)
