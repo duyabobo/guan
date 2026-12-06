@@ -174,6 +174,25 @@ def test_blackhole_connect_returns_within_timeout():
     assert outcome.get('error') is not None
 
 
+def test_code_to_session_hard_timeout_when_executor_hangs(monkeypatch):
+    from tornado.ioloop import IOLoop
+
+    helper = wx_mini.WxHelper()
+    helper.appid = 'wx-app'
+    helper.secret = 'wx-secret'
+
+    def hang(path, timeout):
+        time.sleep(1.5)
+        return b'{"openid":"late"}'
+
+    monkeypatch.setattr(wx_mini, 'CODE_TO_SESSION_TIMEOUT', 0.2)
+    monkeypatch.setattr(wx_mini, '_fetch_session', hang)
+    started = time.time()
+    payload = IOLoop.current().run_sync(lambda: helper.codeToSession('js-code'))
+    assert payload == {}
+    assert time.time() - started < 1.0
+
+
 def test_failed_fetch_drops_cached_address(monkeypatch):
     wx_mini._store_addresses(wx_mini.WX_API_HOST, ['9.9.9.9'], time.time())
 

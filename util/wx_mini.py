@@ -9,6 +9,8 @@ import ssl
 import struct
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
+from datetime import timedelta
 from urllib import parse as urlparse
 
 from tornado import gen
@@ -21,9 +23,13 @@ from util.const.mini_program import WX_MINIPROGRAM_CODE_TO_SESSION
 logger = logging.getLogger(__name__)
 
 CODE_TO_SESSION_TIMEOUT = 5
+WX_EXECUTOR_WORKERS = 4
 MAX_RACE_ADDRESSES = 4
 HTTPS_PORT = 443
 HTTP_STATUS_OK = 200
+_WX_EXECUTOR = ThreadPoolExecutor(
+    max_workers=WX_EXECUTOR_WORKERS, thread_name_prefix='wx_session',
+)
 
 DNS_PORT = 53
 DNS_QUERY_TIMEOUT = 2
@@ -80,8 +86,13 @@ class WxHelper(object):
         })
         started = time.time()
         try:
-            raw = yield IOLoop.current().run_in_executor(
-                None, _fetch_session, path, CODE_TO_SESSION_TIMEOUT)
+            # IOLoop 侧硬超时：线程池卡住时也不能把登录拖到几十秒。
+            raw = yield gen.with_timeout(
+                timedelta(seconds=CODE_TO_SESSION_TIMEOUT),
+                IOLoop.current().run_in_executor(
+                    _WX_EXECUTOR, _fetch_session, path, CODE_TO_SESSION_TIMEOUT,
+                ),
+            )
         except (TimeoutError, socket.timeout, OSError, http.client.HTTPException) as exc:
             logger.warning(
                 "微信换登录态网络失败 err=%s cost=%.3f",
