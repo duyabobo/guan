@@ -17,6 +17,7 @@ from util.aliyun_sms import (
     send_verify_code,
     verify_configured,
 )
+from util.const.notice import notice_sms_body
 
 _ENV_KEYS = (
     'ALIYUN_SMS_ACCESS_KEY_ID',
@@ -110,16 +111,19 @@ def test_missing_config_does_not_call_aliyun():
         _restore_sms_env(previous)
 
 
-def test_verify_only_sends_the_code_variable():
+def test_verify_only_sends_the_code_variable(caplog):
     with _sms_env():
         with patch('util.aliyun_sms.urlopen', return_value=_Body(_ok())) as opened:
-            assert send_verify_code('13800138000', '123456') is True
+            with caplog.at_level('INFO', logger='util.aliyun_sms'):
+                assert send_verify_code('13800138000', '123456') is True
     request = opened.call_args.args[0]
     assert request.get_header('X-acs-action') == ACTION_SEND
     query = request.full_url
     assert 'SMS_VERIFY' in query
     assert 'test-secret' not in query
     assert _decoded_template_param(query) == {'code': '123456'}
+    assert '123456' not in caplog.text
+    assert '13800138000' not in caplog.text
 
 
 def test_aliyun_error_code_is_failure():
@@ -145,11 +149,12 @@ def test_http_error_body_is_read():
             assert send_verify_code('13800138000', '123456') is False
 
 
-def test_notice_batch_splits_at_aliyun_limit():
+def test_notice_batch_splits_at_aliyun_limit(caplog):
     items = [_notice('1380013%04d' % index) for index in range(SMS_BATCH_LIMIT + 1)]
     with _sms_env():
         with patch('util.aliyun_sms.urlopen', return_value=_Body(_ok())) as opened:
-            sent = send_notices(items)
+            with caplog.at_level('INFO', logger='util.aliyun_sms'):
+                sent = send_notices(items)
     assert opened.call_count == 2
     assert sent == items
     first = opened.call_args_list[0].args[0]
@@ -162,6 +167,21 @@ def test_notice_batch_splits_at_aliyun_limit():
         'note': '你好老板，我十点约了人',
     }
     assert 'title' not in params[0]
+    content = notice_sms_body(
+        '11月07日 10:00', '星巴克中关村店', '你好老板，我十点约了人',
+    )
+    assert sum(1 for record in caplog.records if content in record.getMessage()) == len(items)
+    assert '1380013' not in caplog.text
+
+
+def test_failed_batch_does_not_log_content(caplog):
+    items = [_notice('13800138000')]
+    with _sms_env():
+        body = b'{"Code":"isv.MOBILE_NUMBER_ILLEGAL","RequestId":"bad"}'
+        with patch('util.aliyun_sms.urlopen', return_value=_Body(body)):
+            with caplog.at_level('INFO', logger='util.aliyun_sms'):
+                assert send_notices(items) == []
+    assert '阿里云通知短信 content=' not in caplog.text
 
 
 def test_failed_batch_does_not_drop_the_next_batch():

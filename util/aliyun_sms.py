@@ -1,6 +1,6 @@
 #! /usr/bin/env python
 # -*- coding: utf-8 -*-
-"""阿里云国内短信。验证码走 SendSms，活动提醒走 SendBatchSms。日志不记号码和验证码。"""
+"""阿里云国内短信。验证码走 SendSms，活动提醒走 SendBatchSms。日志记通知正文，不记号码和验证码。"""
 import hashlib
 import hmac
 import json
@@ -12,6 +12,7 @@ from urllib.parse import quote
 from urllib.request import Request, urlopen
 
 from util.config import get_conf
+from util.const.notice import notice_sms_body
 
 logger = logging.getLogger(__name__)
 
@@ -126,7 +127,14 @@ def _send_chunk(chunk, sign_name, template):
             for item in chunk
         ]),
     }
-    return _call(ACTION_BATCH, query, len(chunk))
+    if not _call(ACTION_BATCH, query, len(chunk)):
+        return False
+    for item in chunk:
+        logger.info(
+            '阿里云通知短信 content=%s',
+            notice_sms_body(item['when'], item['place'], item['note']),
+        )
+    return True
 
 
 def _call(action, query, count):

@@ -9,8 +9,8 @@ from util.redis_conn import redisConn
 
 PASSPORT_ID = 7
 PHONE = '13800138000'
-CODE = '123456'
-WRONG_CODE = '000000'
+CODE = '1234'
+WRONG_CODE = '0000'
 
 
 @pytest.fixture

@@ -21,6 +21,7 @@ RESP_EXPECT_SAME_SEX = {'code': 1003, 'errMsg': '目前只支持异性期望，�
 RESP_SIGN_INVALID = {'code': 1004, 'errMsg': '签名验证失败'}
 RESP_PHONE_INVALID = {'code': 1005, 'errMsg': '请填写手机号'}
 RESP_PHONE_CODE_TOO_SOON = {'code': 1005, 'errMsg': '请稍后再获取验证码'}
+RESP_PHONE_CODE_DAY_LIMIT = {'code': 1005, 'errMsg': '今天获取验证码次数已用完'}
 RESP_SMS_UNAVAILABLE = {'code': 1005, 'errMsg': '验证码暂时发不出去'}
 RESP_PHONE_BIND_FAILED = {'code': 1005, 'errMsg': '验证码不正确'}
 RESP_PHONE_REQUIRED = {'code': 1006, 'errMsg': '请先完成手机号验证'}

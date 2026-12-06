@@ -16,7 +16,12 @@ from service.common.phone_number import (
     same_bind_code,
     saved_token,
 )
-from util.const.notice import SCENE_MEET_ARRIVE, SCENE_MEET_SOON, notice_sms_text
+from util.const.notice import (
+    SCENE_MEET_ARRIVE,
+    SCENE_MEET_SOON,
+    notice_sms_body,
+    notice_sms_text,
+)
 
 
 def test_mainland_mobile_accepts_eleven_digits():
@@ -31,8 +36,8 @@ def test_mainland_mobile_rejects_short_and_empty():
 
 
 def test_bind_code_text_is_only_the_code():
-    text = bind_code_text('123456')
-    assert '123456' in text
+    text = bind_code_text('1234')
+    assert '1234' in text
     assert ('%s分钟' % PHONE_CODE_TTL_MINUTES) in text
     assert '通知' not in text
 
@@ -43,15 +48,16 @@ def test_bind_code_roundtrip():
     assert code.isdigit()
     assert bind_code(code) == code
     assert bind_code('12345') == ''
+    assert bind_code('123456') == ''
     saved = saved_token('13800138000', code)
-    wrong = '000001' if code == '000000' else '000000'
+    wrong = '0001' if code == '0000' else '0000'
     assert same_bind_code(saved, '13800138000', code)
     assert not same_bind_code(saved, '13800138000', wrong)
     assert not same_bind_code(saved, '13800138001', code)
 
 
 def test_phone_body_log_keeps_length_only():
-    body = {'phone': '13800138000', 'code': ['123456'], 'requestSeq': 'abc'}
+    body = {'phone': '13800138000', 'code': ['1234'], 'requestSeq': 'abc'}
     logged = redact_phone_body('/phone', body)
     assert logged['phone'] == PHONE_DIGIT_COUNT
     assert logged['code'] == PHONE_CODE_LENGTH
@@ -69,9 +75,9 @@ def test_sms_meet_soon_uses_boss_greeting():
 def test_sms_arrive_uses_boss_greeting():
     start = datetime.datetime(2026, 10, 24, 10, 0)
     text = notice_sms_text(SCENE_MEET_ARRIVE, start, place='星巴克中关村店')
-    assert '10月24日 10:00' in text
-    assert '星巴克中关村店' in text
-    assert '你好老板，我十点约了人' in text
+    assert text == notice_sms_body(
+        '10月24日 10:00', '星巴克中关村店', '你好老板，我十点约了人',
+    )
     assert '定金' not in text
 
 

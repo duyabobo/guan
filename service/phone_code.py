@@ -3,14 +3,18 @@
 """注册短信验证码。Redis 只短时保存，日志不记号码和验证码。"""
 import base64
 import binascii
+import datetime
 import logging
 
 from service.identity.runtime_key import material_for
 from service.common.phone_number import (
+    PHONE_CODE_DAY_LIMIT,
+    PHONE_CODE_DAY_TTL_SEC,
     PHONE_CODE_KEY,
     PHONE_CODE_MAX_TRIES,
     PHONE_CODE_RESEND_SEC,
     PHONE_CODE_TTL_SEC,
+    PHONE_DAY_KEY,
     PHONE_GAP_NUMBER_KEY,
     PHONE_GAP_PASSPORT_KEY,
     PHONE_TRY_KEY,
@@ -42,14 +46,18 @@ class PhoneCodeService(object):
         if not _reserve_gap(passport_id, number):
             logger.info("验证码发送过快 passport=%s", passport_id)
             return 'soon'
+        if not _reserve_day(passport_id):
+            _release_gap(passport_id, number)
+            logger.info("验证码日限额已满 passport=%s", passport_id)
+            return 'day_limit'
         code = new_bind_code()
         sent = send_verify_code(number, code)
         if not sent:
-            _release_gap(passport_id, number)
+            _release_send_holds(passport_id, number)
             logger.info("验证码发送失败 passport=%s", passport_id)
             return 'unconfigured'
         if not _store_token(passport_id, number, code):
-            _release_gap(passport_id, number)
+            _release_send_holds(passport_id, number)
             return 'invalid'
         redisConn.delete(PHONE_TRY_KEY % passport_id)  # 新验证码重新计试错次数
         logger.info("验证码已发出 passport=%s", passport_id)
@@ -72,7 +80,7 @@ class PhoneCodeService(object):
 
 
 def _tries_exhausted(passport_id):
-    """验证码只有 6 位，必须限制试错次数，否则可以在有效期内枚举。超限后作废验证码。"""
+    """验证码只有 4 位，必须限制试错次数，否则可以在有效期内枚举。超限后作废验证码。"""
     try_key = PHONE_TRY_KEY % passport_id
     pipe = redisConn.pipeline()
     pipe.incr(try_key)
@@ -141,3 +149,31 @@ def _reserve_gap(passport_id, number):
 def _release_gap(passport_id, number):
     redisConn.delete(PHONE_GAP_PASSPORT_KEY % passport_id)
     redisConn.delete(PHONE_GAP_NUMBER_KEY % md5_hex(number))
+
+
+def _day_key(passport_id):
+    return PHONE_DAY_KEY % (passport_id, datetime.date.today().isoformat())
+
+
+def _reserve_day(passport_id):
+    """按自然日占用一条发送名额；超限立即退回，避免空占。"""
+    key = _day_key(passport_id)
+    count = redisConn.incr(key)
+    if count == 1:
+        redisConn.expire(key, PHONE_CODE_DAY_TTL_SEC)
+    if count <= PHONE_CODE_DAY_LIMIT:
+        return True
+    redisConn.decr(key)
+    return False
+
+
+def _release_day(passport_id):
+    key = _day_key(passport_id)
+    count = int(decode_redis_value(redisConn.get(key)) or 0)
+    if count > 0:
+        redisConn.decr(key)
+
+
+def _release_send_holds(passport_id, number):
+    _release_day(passport_id)
+    _release_gap(passport_id, number)

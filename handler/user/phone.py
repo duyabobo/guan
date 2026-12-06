@@ -6,6 +6,7 @@ from service.phone_bind import PhoneBindService
 from service.phone_code import PhoneCodeService
 from util.const.response import (
     RESP_PHONE_BIND_FAILED,
+    RESP_PHONE_CODE_DAY_LIMIT,
     RESP_PHONE_CODE_TOO_SOON,
     RESP_PHONE_INVALID,
     RESP_SMS_UNAVAILABLE,
@@ -15,6 +16,7 @@ from util.monitor import superMonitor, Response
 _SEND_MSG = {
     'invalid': RESP_PHONE_INVALID,
     'soon': RESP_PHONE_CODE_TOO_SOON,
+    'day_limit': RESP_PHONE_CODE_DAY_LIMIT,
     'unconfigured': RESP_SMS_UNAVAILABLE,
 }
 

@@ -5,16 +5,19 @@ import hmac
 import secrets
 
 PHONE_DIGIT_COUNT = 11
-PHONE_CODE_LENGTH = 6
+PHONE_CODE_LENGTH = 4
 PHONE_CODE_TTL_MINUTES = 5
 PHONE_CODE_TTL_SEC = PHONE_CODE_TTL_MINUTES * 60
 PHONE_CODE_RESEND_SEC = 60
-PHONE_CODE_MAX_TRIES = 5  # 一个验证码最多试错次数，超过后验证码作废，必须重新获取
+PHONE_CODE_MAX_TRIES = 10  # 一个验证码最多试错次数，超过后验证码作废，必须重新获取
+PHONE_CODE_DAY_LIMIT = 10  # 同一通行证（openid）每天最多发送条数
+PHONE_CODE_DAY_TTL_SEC = 2 * 24 * 60 * 60
 PHONE_CODE_RADIX = 10
 PHONE_CODE_KEY = 'phone_bind:%s'
 PHONE_GAP_PASSPORT_KEY = 'phone_bind_gap:%s'
 PHONE_GAP_NUMBER_KEY = 'phone_bind_gap_n:%s'
 PHONE_TRY_KEY = 'phone_bind_try:%s'
+PHONE_DAY_KEY = 'phone_bind_day:%s:%s'
 PHONE_SAVED_SEP = ':'
 PHONE_BIND_PATH = '/phone'
 PHONE_CODE_PATH = '/phone_code'

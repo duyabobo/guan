@@ -75,6 +75,7 @@ def boss_greeting(start_time):
 
 
 NOTICE_SMS_CLOCK = '%m月%d日 %H:%M'
+NOTICE_SMS_BODY = '您参加的%s，%s的线下活动，%s'
 
 
 def notice_sms_parts(scene, start_time, note='', place=''):
@@ -85,10 +86,15 @@ def notice_sms_parts(scene, start_time, note='', place=''):
     return clock, place or '', shown
 
 
+def notice_sms_body(when, place, note):
+    """与阿里云通知模板一致的正文。"""
+    return NOTICE_SMS_BODY % (when, place, note)
+
+
 def notice_sms_text(scene, start_time, note='', place=''):
     """与阿里云通知模板一致的正文。快到和到达用和老板打招呼的句子。"""
     when, place, note = notice_sms_parts(scene, start_time, note, place)
-    return '您参加的%s，%s的线下活动，%s' % (when, place, note)
+    return notice_sms_body(when, place, note)
 
 
 def _sms_note(scene, start_time, note, default_note):
