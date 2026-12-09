@@ -50,6 +50,7 @@ def test_review_on_does_not_change_copy_or_labels(monkeypatch):
     assert detail["voiceStatus"]["recordingCancel"] == "松开取消"
     assert detail["voiceStatus"]["tooShort"] == "说话时间太短"
     assert "线下见面" in detail["privacyBody"]
+    assert detail["helpEntry"] == "客服帮助"
     rows = build_rows([
         _Attr(SCOPE_INFO, "height", value_min=170),
         _Attr(SCOPE_INFO, "home_region", value_text="北京"),

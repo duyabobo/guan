@@ -41,6 +41,7 @@ def match_config_copy():
         "privacyTitle": "隐私说明",
         "privacyBody": _PRIVACY_BODY,
         "privacyConfirm": "知道了",
+        "helpEntry": "客服帮助",
         "voiceStatus": {
             "idle": "勇敢发声",
             "recording": "松开发送",
